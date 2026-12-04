@@ -1,0 +1,111 @@
+name: CS110 Assignment 5
+on:
+  push:
+    branches: [edidada/cs110-labs]
+  workflow_dispatch:
+jobs:
+  rss:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build original XML parsers and aggregator
+        working-directory: assign5
+        run: |
+          set -euo pipefail
+          mkdir ../assign5-results
+          sudo apt-get update -qq
+          sudo apt-get install -y libxml2-dev
+          g++ -std=c++11 -g -Wall -Wextra -I../extra/include -I/usr/include/libxml2 aggregate.cc news-aggregator.cc log.cc utils.cc stream-tokenizer.cc rss-feed.cc rss-feed-list.cc html-document.cc rss-index.cc ../extra/src/threads/ostreamlock.cc ../extra/src/threads/semaphore.cc -lxml2 -pthread -o aggregate > ../assign5-results/build.log 2>&1
+          g++ -std=c++11 test-union-and-intersection.cc -o ../assign5-results/original-intersection
+          ../assign5-results/original-intersection > ../assign5-results/original-intersection.txt
+      - name: Deterministic HTTP corpus, exact index and concurrency limits
+        working-directory: assign5
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import collections, http.server, json, os, pathlib, re, subprocess, threading, time
+          from xml.sax.saxutils import escape
+          for key in list(os.environ):
+              if key.lower().endswith('_proxy'): os.environ.pop(key)
+          lock=threading.Lock()
+          state={}
+          port=0
+          def url(host,path): return 'http://127.0.0.'+str(host)+':'+str(port)+path
+          def rss(items):
+              return '<rss><channel>'+''.join('<item><title>'+escape(title)+'</title><link>'+escape(link)+'</link></item>' for title,link in items)+'</channel></rss>'
+          def body(path):
+              if path.startswith('/feed/') and path!='/feed/bad':
+                  feed=int(path.rsplit('/',1)[1])
+                  items=[('Doc'+str(i),url(i%3+1,'/article/doc-'+str(i))) for i in range(feed*15,(feed+1)*15)]
+                  items += [('Grouped',url(1,'/article/g-'+suffix)) for suffix in ['a','b','c']]
+                  items += [('Grouped',url(2,'/article/g-d')),('Doc0',url(1,'/article/doc-0')),('Failure',url(1,'/article/fail'))]*2
+                  return 200,rss(items),'application/xml'
+              if path=='/feed/bad': return 200,'not xml at all','application/xml'
+              if path=='/article/fail': return 404,'missing','text/plain'
+              words={'/article/g-a':'a a a a b c','/article/g-b':'a a a b b','/article/g-c':'a a a a b b c d','/article/g-d':'a a a a a d'}.get(path,'common common filler')
+              return 200,'<html><body>'+words+'</body></html>','text/html'
+          class Handler(http.server.BaseHTTPRequestHandler):
+              def log_message(self,*args): pass
+              def do_GET(self):
+                  kind='feed' if self.path.startswith('/feed/') else 'article'
+                  host=self.headers['Host']
+                  with lock:
+                      state['requests'][host+self.path]+=1
+                      state['active'][kind]+=1
+                      state['peaks'][kind]=max(state['peaks'][kind],state['active'][kind])
+                      if kind=='article':
+                          state['servers'][host]+=1
+                          state['serverPeaks'][host]=max(state['serverPeaks'][host],state['servers'][host])
+                  try:
+                      time.sleep(.12 if kind=='feed' else (.25 if self.path=='/article/g-a' else .06))
+                      code,text,content=body(self.path); data=text.encode()
+                      self.send_response(code); self.send_header('Content-Type',content); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data)
+                  finally:
+                      with lock:
+                          state['active'][kind]-=1
+                          if kind=='article': state['servers'][host]-=1
+          server=http.server.ThreadingHTTPServer(('0.0.0.0',0),Handler)
+          port=server.server_address[1]
+          threading.Thread(target=server.serve_forever,daemon=True).start()
+          pathlib.Path('fixture-feed.xml').write_text(rss([('Feed'+str(i),url(1,'/feed/'+str(i))) for i in range(8)]+[('Bad feed',url(1,'/feed/bad')),('Duplicate',url(1,'/feed/0'))]))
+          rounds=[]
+          for iteration in range(3):
+              with lock:
+                  state.clear(); state.update(requests=collections.Counter(),active=collections.Counter(),peaks=collections.Counter(),servers=collections.Counter(),serverPeaks=collections.Counter())
+              p=subprocess.Popen(['./aggregate','--url','fixture-feed.xml'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+              maximum=[0]
+              def monitor():
+                  while p.poll() is None:
+                      try: maximum[0]=max(maximum[0],len(list(pathlib.Path('/proc/'+str(p.pid)+'/task').iterdir())))
+                      except FileNotFoundError: pass
+                      time.sleep(.002)
+              monitor_thread=threading.Thread(target=monitor); monitor_thread.start()
+              stdout,stderr=p.communicate('a\nb\nc\ncommon\nmissingterm\n\n',timeout=60); monitor_thread.join()
+              pathlib.Path('../assign5-results/round-'+str(iteration)+'.stdout').write_text(stdout)
+              pathlib.Path('../assign5-results/round-'+str(iteration)+'.stderr').write_text(stderr)
+              assert p.returncode==0,(p.returncode,stderr)
+              sections=stdout.split('Enter a search term [or just hit <enter> to quit]: ')[1:]
+              assert 'That term appears in 2 articles.' in sections[0],stdout
+              assert '[appears 5 times]' in sections[0] and '[appears 3 times]' in sections[0],stdout
+              assert sections[0].index(url(2,'/article/g-d')) < sections[0].index(url(1,'/article/g-a')),stdout
+              assert 'That term appears in 1 article.' in sections[1] and '[appears 1 time]' in sections[1] and url(1,'/article/g-a') in sections[1],stdout
+              assert 'didn\'t find the term "c"' in sections[2],stdout
+              assert 'That term appears in 120 articles.' in sections[3] and sections[3].count('appears 2 times')==15,stdout
+              assert 'didn\'t find the term "missingterm"' in sections[4],stdout
+              with lock:
+                  counts=dict(state['requests']); peaks=dict(state['peaks']); server_peaks=dict(state['serverPeaks'])
+              assert len(counts)==134 and set(counts.values())=={1},counts
+              assert 1<peaks['feed']<=5 and 1<peaks['article']<=18,peaks
+              assert all(1<v<=8 for v in server_peaks.values()),server_peaks
+              assert maximum[0]<=24,maximum
+              assert 'RSS feed' in stderr and '/article/fail' in stderr,stderr
+              rounds.append({'round':iteration,'uniqueRequests':len(counts),'requests':counts,'connectionPeaks':peaks,'perServerPeaks':server_peaks,'sampledMaxThreads':maximum[0],'status':'passed'})
+          server.shutdown(); server.server_close()
+          json.dump(rounds,open('../assign5-results/http-index-concurrency.json','w'),indent=2)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: assign5-results
+          path: assign5-results/

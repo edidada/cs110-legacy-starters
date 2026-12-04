@@ -7,6 +7,14 @@
 #include "news-aggregator.h"
 #include <iostream>
 #include <iomanip>
+#include <thread>
+#include <mutex>
+#include <set>
+#include <map>
+#include <memory>
+#include <algorithm>
+#include <iterator>
+#include "semaphore.h"
 #include <getopt.h>
 #include <libxml/parser.h>
 #include <libxml/catalog.h>
@@ -149,4 +157,95 @@ NewsAggregator::NewsAggregator(const string& rssFeedListURI, bool verbose):
  * outlined in the spec.
  */
 
-void NewsAggregator::processAllFeeds() {}
+namespace {
+struct JoiningThreads {
+  vector<thread> threads;
+  ~JoiningThreads() { for (thread& t: threads) if (t.joinable()) t.join(); }
+};
+struct CombinedArticle {
+  Article article;
+  vector<string> tokens;
+};
+}
+void NewsAggregator::processAllFeeds() {
+  RSSFeedList list(rssFeedListURI);
+  try { list.parse(); }
+  catch (const RSSFeedListException&) {
+    log.noteFullRSSFeedListDownloadFailureAndExit(rssFeedListURI);
+    return;
+  }
+  log.noteFullRSSFeedListDownloadEnd();
+  semaphore feedPermits(5), articlePermits(18);
+  mutex stateLock;
+  set<string> attempted{rssFeedListURI};
+  map<string, unique_ptr<semaphore>> serverPermits;
+  map<pair<string, string>, CombinedArticle> combined;
+  vector<pair<string, string>> feeds;
+  for (const auto& feed: list.getFeeds()) {
+    if (attempted.insert(feed.first).second) feeds.push_back(feed);
+    else log.noteSingleFeedDownloadSkipped(feed.first);
+  }
+  {
+    JoiningThreads feedThreads;
+    for (const auto& entry: feeds) {
+      feedPermits.wait();
+      try {
+        feedThreads.threads.emplace_back([&, entry] {
+          feedPermits.signal(on_thread_exit);
+          JoiningThreads articleThreads;
+          try {
+            log.noteSingleFeedDownloadBeginning(entry.first);
+            RSSFeed feed(entry.first);
+            feed.parse();
+            log.noteSingleFeedDownloadEnd(entry.first);
+            for (const Article& article: feed.getArticles()) {
+              semaphore *serverPermit;
+              {
+                lock_guard<mutex> lock(stateLock);
+                if (!attempted.insert(article.url).second) {
+                  log.noteSingleArticleDownloadSkipped(article);
+                  continue;
+                }
+                auto& permit = serverPermits[getURLServer(article.url)];
+                if (!permit) permit.reset(new semaphore(8));
+                serverPermit = permit.get();
+              }
+              serverPermit->wait();
+              articlePermits.wait();
+              try {
+                articleThreads.threads.emplace_back([&, article, serverPermit] {
+                  serverPermit->signal(on_thread_exit);
+                  articlePermits.signal(on_thread_exit);
+                  try {
+                    log.noteSingleArticleDownloadBeginning(article);
+                    HTMLDocument document(article.url);
+                    document.parse();
+                    vector<string> tokens = document.getTokens();
+                    sort(tokens.begin(), tokens.end());
+                    lock_guard<mutex> lock(stateLock);
+                    auto key = make_pair(article.title, getURLServer(article.url));
+                    auto found = combined.find(key);
+                    if (found == combined.end()) {
+                      combined.emplace(key, CombinedArticle{article, std::move(tokens)});
+                    } else {
+                      vector<string> intersection;
+                      set_intersection(tokens.begin(), tokens.end(), found->second.tokens.begin(),
+                                       found->second.tokens.end(), back_inserter(intersection));
+                      found->second.tokens.swap(intersection);
+                      if (article.url < found->second.article.url) found->second.article = article;
+                    }
+                  } catch (const exception&) { log.noteSingleArticleDownloadFailure(article); }
+                });
+              } catch (...) {
+                articlePermits.signal(); serverPermit->signal(); throw;
+              }
+            }
+            log.noteAllArticlesHaveBeenScheduled(entry.second);
+          } catch (const exception&) { log.noteSingleFeedDownloadFailure(entry.first); }
+        });
+      } catch (...) { feedPermits.signal(); throw; }
+    }
+  }
+  for (const auto& entry: combined) index.add(entry.second.article, entry.second.tokens);
+  log.noteAllRSSFeedsDownloadEnd();
+}
