@@ -9,6 +9,11 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: valgrind-cache
+        with:
+          path: ${{ runner.temp }}/valgrind-current
+          key: valgrind-3.28.0-ubuntu24-amd64-ed9297806b5d35ef
       - name: Build and run original minstrel test
         working-directory: lab5
         run: |
@@ -20,7 +25,11 @@ jobs:
           echo "ed9297806b5d35ef3e885ca5efbe507a66b37007  $RUNNER_TEMP/valgrind.tar.bz2" | sha1sum -c -
           sha256sum "$RUNNER_TEMP/valgrind.tar.bz2" > ../lab5-results/valgrind-source.sha256
           tar -xf "$RUNNER_TEMP/valgrind.tar.bz2" -C "$RUNNER_TEMP"
-          (cd "$RUNNER_TEMP/valgrind-3.28.0" && ./configure --prefix="$RUNNER_TEMP/valgrind-current" --enable-only64bit && make -j2 && make install) > ../lab5-results/valgrind-build.log 2>&1
+          if test ! -x "$RUNNER_TEMP/valgrind-current/bin/valgrind"; then
+            (cd "$RUNNER_TEMP/valgrind-3.28.0" && ./configure --prefix="$RUNNER_TEMP/valgrind-current" --enable-only64bit && make -j2 && make install) > ../lab5-results/valgrind-build.log 2>&1
+          else
+            echo 'Reused cached Valgrind 3.28.0 installation' > ../lab5-results/valgrind-build.log
+          fi
           export PATH="$RUNNER_TEMP/valgrind-current/bin:$PATH"
           echo "$RUNNER_TEMP/valgrind-current/bin" >> "$GITHUB_PATH"
           { uname -a; ldd --version; valgrind --version; g++ --version; } > ../lab5-results/toolchain.txt
@@ -118,7 +127,31 @@ jobs:
           CPP
           g++ -std=c++14 -g -Wall -Wextra -I. ../lab5-results/barrier-test.cc event-barrier.cc -pthread -o ../lab5-results/barrier-test >> ../lab5-results/build.log 2>&1
           timeout 60 ../lab5-results/barrier-test > ../lab5-results/independent.json
-          timeout 180 valgrind --tool=helgrind --error-exitcode=99 ../lab5-results/barrier-test > ../lab5-results/helgrind-output.json 2> ../lab5-results/helgrind.log
+          set +e
+          timeout 180 valgrind --tool=helgrind --gen-suppressions=all --error-exitcode=99 ../lab5-results/barrier-test > ../lab5-results/helgrind-unfiltered-output.json 2> ../lab5-results/helgrind-unfiltered.log
+          code=$?
+          set -e
+          test "$code" -eq 0 -o "$code" -eq 99
+          python3 - <<'PY'
+          import pathlib,re
+          text=pathlib.Path('../lab5-results/helgrind-unfiltered.log').read_text()
+          # Do not classify a race, invalid lock operation or application broadcast
+          # as the glibc-internal cond_wait replacement-broadcast diagnostic.
+          errors=re.findall(r'Thread #\d+: ([^\n]+)\n(.*?)(?=\n==\d+== (?:---|Thread #|ERROR SUMMARY)|\Z)',text,re.S)
+          assert 'Possible data race' not in text,text
+          for message,stack in errors:
+              assert message.startswith('pthread_cond_{signal,broadcast}:') and '__pthread_cond_wait_common' in stack,(message,stack)
+          PY
+          cat > ../lab5-results/glibc-condwait.supp <<'SUPP'
+          {
+             glibc_condwait_internal_replacement_broadcast
+             Helgrind:Misc
+             fun:pthread_cond_broadcast_WRK
+             fun:pthread_cond_broadcast@*
+             fun:__pthread_cond_wait_common
+          }
+          SUPP
+          timeout 180 valgrind --tool=helgrind --suppressions=../lab5-results/glibc-condwait.supp --error-exitcode=99 ../lab5-results/barrier-test > ../lab5-results/helgrind-output.json 2> ../lab5-results/helgrind.log
           cat > ../lab5-results/race-control.cc <<'CPP'
           #include <thread>
           volatile int value=0;
@@ -127,7 +160,7 @@ jobs:
           CPP
           g++ -g ../lab5-results/race-control.cc -pthread -o ../lab5-results/race-control >> ../lab5-results/build.log 2>&1
           set +e
-          valgrind --tool=helgrind --error-exitcode=99 ../lab5-results/race-control > ../lab5-results/race-control-output.txt 2> ../lab5-results/race-control.log
+          valgrind --tool=helgrind --suppressions=../lab5-results/glibc-condwait.supp --error-exitcode=99 ../lab5-results/race-control > ../lab5-results/race-control-output.txt 2> ../lab5-results/race-control.log
           code=$?
           set -e
           test "$code" -eq 99
