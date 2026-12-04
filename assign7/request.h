@@ -90,6 +90,8 @@ class HTTPRequest {
  * pairs.
  */
   bool containsName(const std::string& name) const;
+  bool hasProxyCycle() const { return proxyCycle; }
+  void setUsingProxy(bool value) { usingProxy = value; }
   
  private:
   std::string requestLine;
@@ -102,6 +104,8 @@ class HTTPRequest {
   unsigned short port;
   std::string path;
   std::string protocol;
+  bool usingProxy = false;
+  bool proxyCycle = false;
 };
 
 #endif

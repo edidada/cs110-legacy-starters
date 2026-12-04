@@ -62,7 +62,7 @@ void HTTPPayload::ingestChunkedPayload(istream& instream) {
 
 void HTTPPayload::ingestCompletePayload(istream& instream, size_t contentLength) {
   vector<char> content(contentLength);
-  instream.read(&*content.begin(), contentLength);
+  if (contentLength != 0) instream.read(content.data(), contentLength);
   appendData(content);
 }
 

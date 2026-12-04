@@ -9,6 +9,7 @@
 #include "blacklist.h"
 #include <fstream>
 #include <iostream>
+#include <sstream>
 using namespace std;
 
 void HTTPBlacklist::addToBlacklist(const std::string& filename) throw (HTTPProxyException) {

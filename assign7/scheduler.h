@@ -10,6 +10,7 @@
 #define _scheduler_
 #include <string>
 #include "request-handler.h"
+#include "../assign6/thread-pool.h"
 
 class HTTPProxyScheduler {
  public:
@@ -20,6 +21,8 @@ class HTTPProxyScheduler {
   
  private:
   HTTPRequestHandler requestHandler;
+  // Declared last so workers drain before the handler is destroyed.
+  ThreadPool pool{64};
 };
 
 #endif

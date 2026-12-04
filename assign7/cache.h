@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <string>
 #include <mutex>
+#include <array>
 #include <sys/time.h>
 #include "request.h"
 #include "response.h"
@@ -21,6 +22,10 @@ class HTTPCache {
  * Constructs the HTTPCache object.
  */
   HTTPCache();
+  // Hold this lock across lookup, origin fetch, and insertion.
+  std::mutex& mutexFor(const HTTPRequest& request) {
+    return locks[hashRequest(request) % locks.size()];
+  }
 
 /**
  * The following three functions do what you'd expect, except that they 
@@ -61,6 +66,7 @@ class HTTPCache {
 
   long maxAge;
   std::string cacheDirectory;
+  std::array<std::mutex, 997> locks;
 };
 
 #endif

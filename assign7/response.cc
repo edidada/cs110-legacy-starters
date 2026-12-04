@@ -20,8 +20,9 @@ void HTTPResponse::ingestResponseHeader(istream& instream) {
   string protocol;
   iss >> protocol;
   setProtocol(protocol);
-  int code;
-  iss >> code;
+  int code = 0;
+  if (!(iss >> code) || protocol.compare(0, 5, "HTTP/") != 0 || code < 100 || code > 599)
+    throw HTTPResponseException("Invalid upstream response header");
   setResponseCode(code);
   responseHeader.ingestHeader(instream);
 }
@@ -58,7 +59,7 @@ int HTTPResponse::getTTL() const {
   if (pos == string::npos) return 0;
   string maxAgeValue = cacheControlValue.substr(pos + 8);
   istringstream iss(maxAgeValue);
-  int maxAge;
+  int maxAge = 0;
   iss >> maxAge;
   return maxAge;
 }

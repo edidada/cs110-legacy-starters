@@ -6,8 +6,16 @@
 
 #include "scheduler.h"
 #include <utility>
+#include <unistd.h>
 using namespace std;
 
 void HTTPProxyScheduler::scheduleRequest(int clientfd, const string& clientIPAddress) throw () {
-  requestHandler.serviceRequest(make_pair(clientfd, clientIPAddress));
+  try {
+    auto connection = make_pair(clientfd, clientIPAddress);
+    pool.schedule([this, connection] { requestHandler.serviceRequest(connection); });
+  } catch (...) { close(clientfd); }
+}
+
+void HTTPProxyScheduler::setProxy(const string& server, unsigned short port) {
+  requestHandler.setProxy(server, port);
 }

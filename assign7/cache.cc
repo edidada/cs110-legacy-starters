@@ -23,6 +23,7 @@
 #include <string>
 #include <cstring>
 #include <functional>
+#include <climits>
 #include <sys/stat.h>
 #include <dirent.h>
 #include <unistd.h>

@@ -1,0 +1,117 @@
+name: CS110 Assignment 7
+on:
+  push:
+    branches: [edidada/cs110-labs]
+  workflow_dispatch:
+jobs:
+  proxy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build proxy with original HTTP helpers and Assignment 6 pool
+        working-directory: assign7
+        run: |
+          set -euo pipefail
+          mkdir ../assign7-results
+          sudo apt-get update -qq
+          sudo apt-get install -y libsocket++-dev
+          g++ -std=c++14 -g -Wall -Wextra -I../extra/include main.cc proxy.cc proxy-options.cc scheduler.cc request-handler.cc request.cc response.cc header.cc payload.cc cache.cc blacklist.cc client-socket.cc ../assign6/thread-pool.cc ../extra/src/threads/ostreamlock.cc -pthread -lsocket++ -o proxy > ../assign7-results/build.log 2>&1
+      - name: Real HTTP forwarding, cache, concurrency and proxy chain assertions
+        working-directory: assign7
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import collections,concurrent.futures,http.client,http.server,json,os,pathlib,socket,subprocess,threading,time
+          out=pathlib.Path('../assign7-results')
+          counts=collections.Counter(); active=collections.Counter(); peaks=collections.Counter(); records=[]; lock=threading.Lock(); processes=[]
+          class Origin(http.server.BaseHTTPRequestHandler):
+              protocol_version='HTTP/1.1'
+              def log_message(self,*args): pass
+              def do_HEAD(self): self.handle_request()
+              def do_POST(self): self.handle_request()
+              def do_GET(self): self.handle_request()
+              def handle_request(self):
+                  path=self.path
+                  with lock:
+                      counts[path]+=1; active[path]+=1; active['all']+=1
+                      peaks[path]=max(peaks[path],active[path]); peaks['all']=max(peaks['all'],active['all'])
+                      records.append({'path':path,'method':self.command,'headers':dict(self.headers)})
+                  try:
+                      if path.startswith(('/slow','/same')): time.sleep(.2)
+                      body=bytes(range(256))*1024 if path=='/binary' else ('origin:'+path).encode()
+                      if self.command=='POST': body=self.rfile.read(int(self.headers['Content-Length']))
+                      self.send_response(404 if path=='/missing' else 200)
+                      policy='private, max-age=60' if path=='/private' else 'public, max-age=1' if path=='/expire' else 'public, max-age=60'
+                      self.send_header('Cache-Control',policy)
+                      self.send_header('Content-Length',str(len(body))); self.end_headers()
+                      if self.command!='HEAD': self.wfile.write(body)
+                  finally:
+                      with lock: active[path]-=1; active['all']-=1
+          class Server(http.server.ThreadingHTTPServer): request_queue_size=256; daemon_threads=True
+          server=Server(('127.0.0.1',0),Origin); threading.Thread(target=server.serve_forever,daemon=True).start(); origin=server.server_port
+          def port():
+              with socket.socket() as s: s.bind(('127.0.0.1',0)); return s.getsockname()[1]
+          def start(p,*args):
+              log=open(out/('proxy-'+str(p)+'.log'),'wb')
+              process=subprocess.Popen(['./proxy','--port',str(p),*args],stdout=log,stderr=subprocess.STDOUT); processes.append((process,log))
+              for _ in range(200):
+                  assert process.poll() is None, ('proxy exited',p)
+                  try:
+                      with socket.create_connection(('127.0.0.1',p),.1): return process
+                  except OSError: time.sleep(.05)
+              raise AssertionError('proxy startup timeout')
+          def request(p,path,method='GET',body=None,headers=None,host='127.0.0.1'):
+              connection=http.client.HTTPConnection('127.0.0.1',p,timeout=15,source_address=('127.0.0.2',0))
+              connection.request(method,f'http://{host}:{origin}{path}',body,headers or {})
+              response=connection.getresponse(); data=response.read(); status=response.status; connection.close(); return status,data
+          result={}
+          try:
+              p=port(); process=start(p,'--clear-cache')
+              assert request(p,'/binary')==(200,bytes(range(256))*1024)
+              assert request(p,'/binary')==(200,bytes(range(256))*1024) and counts['/binary']==1
+              payload=b'POST\x00payload\xff'*1000
+              assert request(p,'/post','POST',payload)==(200,payload)
+              assert request(p,'/head','HEAD')==(200,b'')
+              assert request(p,'/blocked',host='berkeley.edu')==(403,b'Forbidden Content') and counts['/blocked']==0
+              assert request(p,'/headers',headers={'X-Forwarded-For':'192.0.2.1','X-Forwarded-Proto':'http'})[0]==200
+              r=next(r for r in records if r['path']=='/headers')
+              assert r['headers']['x-forwarded-for']=='192.0.2.1, 127.0.0.2',r
+              assert r['headers']['x-forwarded-proto']=='http, http',r
+              for path in ['/private','/missing']:
+                  request(p,path); request(p,path); assert counts[path]==2
+              with concurrent.futures.ThreadPoolExecutor(max_workers=80) as pool:
+                  answers=list(pool.map(lambda _:request(p,'/same'),range(80)))
+              assert all(a==(200,b'origin:/same') for a in answers) and counts['/same']==1 and peaks['/same']==1
+              with concurrent.futures.ThreadPoolExecutor(max_workers=100) as pool:
+                  answers=list(pool.map(lambda i:request(p,'/slow/'+str(i)),range(100)))
+              assert all(a[0]==200 for a in answers) and 2<=peaks['all']<=64,peaks
+              tids=list(pathlib.Path('/proc/'+str(process.pid)+'/task').iterdir()); assert len(tids)==66,len(tids)
+              request(p,'/expire'); request(p,'/expire'); assert counts['/expire']==1
+              time.sleep(2.1); request(p,'/expire'); assert counts['/expire']==2
+              disabled=port(); start(disabled,'--max-age','0')
+              request(disabled,'/disabled');request(disabled,'/disabled'); assert counts['/disabled']==2
+              capped=port(); start(capped,'--max-age','1')
+              request(capped,'/capped');request(capped,'/capped');assert counts['/capped']==1
+              time.sleep(2.1);request(capped,'/capped');assert counts['/capped']==2
+              # Same machine ports share an on-disk cache: use uncached distinct URLs in chain tests.
+              chained=port();start(chained,'--proxy-server','127.0.0.1','--proxy-port',str(disabled),'--max-age','0')
+              assert request(chained,'/chain')==(200,b'origin:/chain')
+              r=next(r for r in records if r['path']=='/chain')
+              assert r['headers']['x-forwarded-for']=='127.0.0.2, 127.0.0.1',r
+              assert r['headers']['x-forwarded-proto']=='http, http',r
+              a,b=port(),port();start(a,'--proxy-server','127.0.0.1','--proxy-port',str(b),'--max-age','0');start(b,'--proxy-server','127.0.0.1','--proxy-port',str(a),'--max-age','0')
+              assert request(a,'/cycle')[0]==504 and counts['/cycle']==0
+              assert request(p,'/forged',headers={'X-Forwarded-For':'192.0.2.1, 192.0.2.1'})[0]==504
+              result={'status':'passed','counts':dict(counts),'peaks':dict(peaks),'threads':len(tids),'records':records}
+          finally:
+              for process,log in processes:
+                  process.terminate();process.wait(timeout=10);log.close()
+              server.shutdown()
+              (out/'http-results.json').write_text(json.dumps(result or {'status':'failed','counts':dict(counts),'peaks':dict(peaks),'records':records},indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cs110-assign7-evidence
+          path: assign7-results/
