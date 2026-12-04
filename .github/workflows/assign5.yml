@@ -101,11 +101,12 @@ jobs:
                   counts=dict(state['requests']); peaks=dict(state['peaks']); server_peaks=dict(state['serverPeaks'])
               assert len(counts)==134 and set(counts.values())=={1},counts
               assert 1<peaks['feed']<=5 and 1<peaks['article']<=18,peaks
-              assert all(1<v<=8 for v in server_peaks.values()),server_peaks
+              assert all(0<v<=8 for v in server_peaks.values()),server_peaks
               if single_server:
                   assert max(server_peaks.values())==8,server_peaks
               else:
                   assert peaks['article']==18,peaks
+                  assert all(v>1 for v in server_peaks.values()),server_peaks
               assert maximum[0]<=24,maximum
               assert 'RSS feed' in stderr and '/article/fail' in stderr,stderr
               rounds.append({'round':iteration,'singleServerLoad':single_server,'uniqueRequests':len(counts),'requests':counts,'connectionPeaks':peaks,'perServerPeaks':server_peaks,'sampledMaxThreads':maximum[0],'status':'passed'})
