@@ -54,7 +54,7 @@ jobs:
             char consumer[]="wc -c > ../assign3-results/pipeline-bytes.txt";
             char *a[]={sh,option,producer,NULL},*b[]={sh,option,consumer,NULL};
             pipeline(a,b,pids);waitok(pids[0]);waitok(pids[1]);
-            std::ifstream bytes("../assign3-results/pipeline-bytes.txt");int count;bytes>>count;assert(count==1048576);
+            std::ifstream bytes("../assign3-results/pipeline-bytes.txt");int count;bytes>>count;assert(count==1048576);bytes.close();
             char yes[]="true";
             for(int input=0;input<2;input++)for(int output=0;output<2;output++) {
               char sink[]="cat >/dev/null",print[]="printf child",pass[]="cat";
