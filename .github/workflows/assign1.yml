@@ -123,7 +123,19 @@ jobs:
               return len(commands)
           real=Decoder('slink')
           real_count=check_queries('slink',real,sorted(set([0,real.na-1,*rng.sample(range(real.na),1024)])),sorted(set([0,real.nm-1,*rng.sample(range(real.nm),1024)])),'original')
-          summary={'originalActors':real.na,'originalMovies':real.nm,'originalQueries':real_count};real.close()
+          real_edges=0
+          for output in sorted(out.glob('*SixDegree*-actual.txt')):
+              for a,title,year,b in re.findall(r'^(.*?) was in "(.*)" \(([0-9]+)\) with (.*?)\.$',output.read_text(),re.M):
+                  key=(title,int(year));lo,hi=0,real.nm
+                  while lo<hi:
+                      middle=(lo+hi)//2
+                      if real.movie(real.offset(real.m,middle))[0]<key:lo=middle+1
+                      else:hi=middle
+                  movie,cast=real.movie(real.offset(real.m,lo));assert movie==key
+                  names={real.actor(p)[0] for p in cast};assert a in names and b in names,(a,key,b)
+                  real_edges+=1
+          assert real_edges>=7,real_edges
+          summary={'originalActors':real.na,'originalMovies':real.nm,'originalQueries':real_count,'originalPathEdges':real_edges};real.close()
           # Independent encoder: sorted offsets, variable record sizes, uint16 counts,
           # unsigned year byte, padding at both the 2-byte and 4-byte boundaries.
           fixture=out/'fixture';fixture.mkdir()
