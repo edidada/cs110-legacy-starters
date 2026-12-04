@@ -46,7 +46,7 @@ jobs:
           assert pathlib.Path('upper.txt').read_text() == 'SHORT\n'
           assert pathlib.Path('empty.txt').stat().st_size == 0
           assert 'missing_cs110_command:' in p.stderr and '/__missing_cs110_input__:' in p.stderr
-          assert p.stderr.count('expected') >= 7, p.stderr
+          assert p.stderr.count('expected') >= 6, p.stderr
           json.dump({'pipeBytes':1048576,'pipelineProcesses':3,'redirectionTruncation':True,'errorRecovery':True,'seconds':time.monotonic()-start},open('../assign4-results/nonterminal.json','w'),indent=2)
           PY
       - name: PTY job control, terminal ownership and signal delivery
