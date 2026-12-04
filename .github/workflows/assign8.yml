@@ -137,6 +137,23 @@ jobs:
           PY
           cp -r map-only-intermediate ../assign8-results/
           sha256sum *.cc *.h ../lab7/wine-ratings-*.cc > ../assign8-results/source.sha256
+      - name: Exercise recovered Makefile build and cleanup targets
+        working-directory: assign8
+        run: |
+          set -euo pipefail
+          make directories > ../assign8-results/make-targets.log 2>&1
+          test -d files/intermediate && test -d files/output
+          make -B default CXX=g++ CPPFLAGS='-std=c++11 -g -Wall -I../extra/include' LDFLAGS='-I../extra/include ../assign6/thread-pool.cc ../extra/src/threads/ostreamlock.cc ../extra/src/random/random-generator.cc -pthread -lsocket++' >> ../assign8-results/make-targets.log 2>&1
+          for program in mr mrm mrr word-count-mapper word-count-reducer; do test -x "$program"; done
+          touch files/intermediate/probe files/output/probe
+          make filefree >> ../assign8-results/make-targets.log 2>&1
+          test ! -e files/intermediate/probe && test ! -e files/output/probe
+          make clean >> ../assign8-results/make-targets.log 2>&1
+          test ! -e mr && test ! -e mr.o && test ! -e Makefile.dependencies
+          touch 'editor-backup~'
+          make spartan >> ../assign8-results/make-targets.log 2>&1
+          test ! -e 'editor-backup~'
+          printf '{"status":"passed","targets":["directories","default","filefree","clean","spartan"],"compilerAndLibrariesOverriddenForUbuntu":true}\n' > ../assign8-results/make-check.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
