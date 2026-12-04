@@ -1,0 +1,64 @@
+name: CS110 Lab 7 Wine Mapper Reducer
+on:
+  push:
+    branches: [edidada/cs110-labs]
+  workflow_dispatch:
+jobs:
+  wine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build mapper reducer and verify grouped averages
+        working-directory: lab7
+        run: |
+          set -euo pipefail
+          mkdir ../lab7-results
+          for kind in mapper reducer; do
+            g++ -std=c++11 -g -Wall -Wextra "wine-ratings-$kind.cc" -o "../lab7-results/$kind"
+          done
+          python3 - <<'PY'
+          import collections,csv,io,json,math,random,subprocess
+          from pathlib import Path
+          out=Path('../lab7-results');random.seed(110)
+          countries=['Italy','US','New Zealand','South Africa','Bosnia and Herzegovina','France']
+          rows=[(str(i),random.choice(countries),random.randrange(101),'ignored,quoted "text"') for i in range(50000)]
+          rows += [('50000','South Africa',0,'x'),('50001','South Africa',100,'x')]
+          expected=collections.defaultdict(list)
+          mapped=[]
+          for chunk in range(8):
+              part=rows[chunk::8];path=out/f'{chunk}.input'
+              with path.open('w',newline='') as f:csv.writer(f).writerows(part)
+              target=out/f'{chunk}.mapped'
+              subprocess.run([str(out/'mapper'),str(path),str(target)],check=True)
+              actual=target.read_text().splitlines()
+              assert actual==[f'{country.replace(" ","-")} {score}' for _,country,score,_ in part]
+              mapped+=actual
+          for _,country,score,_ in rows:expected[country.replace(' ','-')].append(score)
+          # Explicit test adapter: sort/group mapped key-values. Not mr_soln.
+          grouped=collections.defaultdict(list)
+          for line in mapped:
+              country,score=line.split();grouped[country].append(int(score))
+          with (out/'grouped.input').open('w') as f:
+              for key in sorted(grouped):f.write(key+' '+' '.join(map(str,grouped[key]))+'\n')
+          subprocess.run([str(out/'reducer'),str(out/'grouped.input'),str(out/'averages.output')],check=True)
+          results={key:float(value) for key,value in map(str.split,(out/'averages.output').read_text().splitlines())}
+          assert list(results)==sorted(expected)
+          for key,values in expected.items():assert math.isclose(results[key],sum(values)/len(values),rel_tol=1e-13)
+          checks=0
+          for kind,content in [('mapper','0,Italy,101,x\n'),('mapper','0,,90,x\n'),('mapper','0,"Italy,90,x\n'),('reducer','France\n'),('reducer','France 101\n'),('reducer','France nope\n'),('reducer','US 90\nFrance 80\n')]:
+              (out/'invalid.input').write_text(content)
+              assert subprocess.run([str(out/kind),str(out/'invalid.input'),str(out/'invalid.output')]).returncode==1
+              checks+=1
+          for kind in ['mapper','reducer']:
+              (out/'empty.input').write_text('')
+              subprocess.run([str(out/kind),str(out/'empty.input'),str(out/'empty.output')],check=True)
+              assert (out/'empty.output').read_bytes()==b''
+          (out/'checks.json').write_text(json.dumps({'status':'passed','records':len(rows),'chunks':8,'countries':len(results),'invalidCases':checks,'framework':'explicit local grouping adapter, not mr_soln','averages':results},indent=2))
+          PY
+          sha256sum wine-ratings-mapper.cc wine-ratings-reducer.cc > ../lab7-results/source.sha256
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cs110-lab7-evidence
+          path: lab7-results/
