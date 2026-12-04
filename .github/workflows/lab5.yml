@@ -58,23 +58,25 @@ jobs:
             // An event with no registered consumers must complete, leaving it closed.
             for(int i=0;i<1000;++i)b.lift();
             bool rejected=false;try{b.past();}catch(const logic_error&){rejected=true;}assert(rejected);
-            vector<promise<void>> allow(7); vector<thread> consumers;
+            vector<bool> allow(7,false); vector<thread> consumers;
             auto consumer=[&](int i){
               m.advance(m.approaching); b.wait(); m.advance(m.crossed);
-              allow[i].get_future().wait();m.advance(m.pastStarted);
+              {unique_lock<mutex> g(m.lock);m.changed.wait(g,[&]{return allow[i];});}
+              m.advance(m.pastStarted);
               b.past();m.advance(m.pastReturned);
             };
             for(int i=0;i<6;++i)consumers.emplace_back(consumer,i);
             m.await(m.approaching,6);this_thread::sleep_for(milliseconds(100));
             assert(m.read(m.crossed)==0);
-            atomic<bool> lifted{false};thread producer([&]{b.lift();lifted=true;});
-            m.await(m.crossed,6);assert(!lifted);
+            int lifted=0;thread producer([&]{b.lift();m.advance(lifted);});
+            m.await(m.crossed,6);assert(!m.read(lifted));
             // This consumer joins while the event is open and must not wait for a new lift.
-            consumers.emplace_back(consumer,6);m.await(m.crossed,7);assert(!lifted);
-            for(int i=0;i<6;++i)allow[i].set_value();
+            consumers.emplace_back(consumer,6);m.await(m.crossed,7);assert(!m.read(lifted));
+            {lock_guard<mutex> g(m.lock);for(int i=0;i<6;++i)allow[i]=true;m.changed.notify_all();}
             m.await(m.pastStarted,6);this_thread::sleep_for(milliseconds(100));
-            assert(m.read(m.pastReturned)==0 && !lifted);
-            allow[6].set_value();for(auto& t:consumers)t.join();producer.join();
+            assert(m.read(m.pastReturned)==0 && !m.read(lifted));
+            {lock_guard<mutex> g(m.lock);allow[6]=true;m.changed.notify_all();}
+            for(auto& t:consumers)t.join();producer.join();
             assert(lifted && m.read(m.pastReturned)==7);
             // 1000 back-to-back events. Consumers may re-enter the following wait
             // before the producer or their old peers have resumed from the prior one.
