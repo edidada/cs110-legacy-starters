@@ -1,0 +1,50 @@
+name: CS110 Lab 1 Descriptor Cleanup
+on:
+  push:
+    branches: [edidada/cs110-labs]
+  workflow_dispatch:
+jobs:
+  descriptors:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y valgrind strace
+      - name: Check original cleanup and intentional leak control
+        working-directory: lab1
+        run: |
+          set -euo pipefail
+          mkdir ../lab1-results
+          g++ -std=c++11 -g -Wall -Wextra nonsense.cc -o ../lab1-results/nonsense 2> ../lab1-results/build.log
+          python3 - <<'PY'
+          from pathlib import Path
+          source=Path('nonsense.cc').read_text()
+          start=source.index('// int main(')
+          end=source.index('// }',start)+len('// }')
+          original='\n'.join(line[3:] for line in source[start:end].splitlines())
+          Path('../lab1-results/leak-control.cc').write_text('#include <fcntl.h>\n#include <unistd.h>\n'+original+'\n')
+          PY
+          g++ -std=c++11 -g ../lab1-results/leak-control.cc -o ../lab1-results/leak-control
+          valgrind --track-fds=all --leak-check=full --error-exitcode=99 --log-file=../lab1-results/clean.log ../lab1-results/nonsense
+          valgrind --track-fds=all --leak-check=full --log-file=../lab1-results/leak-control.log ../lab1-results/leak-control
+          strace -o ../lab1-results/strace.log -e trace=openat,dup,dup2,close ../lab1-results/nonsense
+          python3 - <<'PY'
+          from pathlib import Path
+          import json,re
+          out=Path('../lab1-results')
+          clean=(out/'clean.log').read_text();bad=(out/'leak-control.log').read_text()
+          assert 'FILE DESCRIPTORS: 0 open' in clean,clean
+          assert 'ERROR SUMMARY: 0 errors' in clean
+          match=re.search(r'FILE DESCRIPTORS: (\d+) open',bad)
+          assert match and int(match.group(1))==6,bad
+          assert 'nonsense.cc' in bad
+          (out/'checks.json').write_text(json.dumps({'status':'passed','cleanOpenDescriptors':0,'controlOpenDescriptors':int(match.group(1)),'memcheckErrors':0},indent=2))
+          PY
+          stat / /tmp /usr /usr/bin /usr/bin/g++ > ../lab1-results/stat.txt
+          stat -f / /tmp /usr /usr/bin /usr/bin/g++ > ../lab1-results/stat-f.txt
+          sha256sum nonsense.cc > ../lab1-results/source.sha256
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cs110-lab1-evidence
+          path: lab1-results/
