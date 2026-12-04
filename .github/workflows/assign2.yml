@@ -43,6 +43,96 @@ jobs:
           for image in basicDiskImage depthFileDiskImage dirFnameSizeDiskImage; do
             valgrind --error-exitcode=99 --leak-check=full --errors-for-leak-kinds=definite --log-file=../results/valgrind-$image.log ./diskimageaccess -qip slink/testdisks/$image > ../results/valgrind-$image.stdout
           done
+      - name: Independent raw-image oracle and direct C API boundaries
+        working-directory: assign2
+        run: gcc -shared -fPIC -std=gnu99 inode.c file.c directory.c pathname.c diskimg.c unixfilesystem.c -o ../results/v6fs.so
+      - name: Verify disk layout against actual C APIs
+        working-directory: assign2
+        shell: python
+        run: |
+          import ctypes as c,struct,os,json,re
+          from pathlib import Path
+          class Inode(c.Structure):
+              _fields_=[('mode',c.c_uint16),('links',c.c_uint8),('uid',c.c_uint8),('gid',c.c_uint8),('size0',c.c_uint8),('size1',c.c_uint16),('addresses',c.c_uint16*8),('atime',c.c_uint16*2),('mtime',c.c_uint16*2)]
+          class Entry(c.Structure):
+              _fields_=[('number',c.c_uint16),('name',c.c_char*14)]
+          assert c.sizeof(Inode)==32 and c.sizeof(Entry)==16
+          library=c.CDLL('../results/v6fs.so')
+          library.unixfilesystem_init.argtypes=[c.c_int]
+          library.unixfilesystem_init.restype=c.c_void_p
+          library.inode_iget.argtypes=[c.c_void_p,c.c_int,c.POINTER(Inode)]
+          library.inode_indexlookup.argtypes=[c.c_void_p,c.POINTER(Inode),c.c_int]
+          library.file_getblock.argtypes=[c.c_void_p,c.c_int,c.c_int,c.c_void_p]
+          library.pathname_lookup.argtypes=[c.c_void_p,c.c_char_p]
+          library.directory_findname.argtypes=[c.c_void_p,c.c_char_p,c.c_int,c.POINTER(Entry)]
+          libc=c.CDLL(None)
+          libc.free.argtypes=[c.c_void_p]
+          records=[]
+          for image in ['basicDiskImage','depthFileDiskImage','dirFnameSizeDiskImage']:
+              path=Path('slink/testdisks')/image
+              raw=path.read_bytes()
+              inode_sectors=struct.unpack_from('<H',raw,512)[0]
+              fd=os.open(path,os.O_RDONLY)
+              filesystem=library.unixfilesystem_init(fd)
+              assert filesystem
+              blocks_checked=0
+              mappings=set()
+              directory_entries=0
+              for number in range(1,inode_sectors*16+1):
+                  disk_inode=raw[1024+(number-1)*32:1024+number*32]
+                  node=Inode()
+                  assert library.inode_iget(filesystem,number,c.byref(node))==0
+                  assert bytes(node)==disk_inode
+                  if not node.mode&0x8000:continue
+                  size=(node.size0<<16)|node.size1
+                  def word(sector,index):return struct.unpack_from('<H',raw,sector*512+index*2)[0]
+                  for block in range((size+511)//512):
+                      if not node.mode&0x1000:
+                          sector=node.addresses[block]
+                          mappings.add('direct')
+                      elif block<1792:
+                          sector=word(node.addresses[block//256],block%256)
+                          mappings.add('single')
+                      else:
+                          offset=block-1792
+                          indirect=word(node.addresses[7],offset//256)
+                          sector=word(indirect,offset%256)
+                          mappings.add('double')
+                      assert library.inode_indexlookup(filesystem,c.byref(node),block)==sector
+                      valid=min(512,size-block*512)
+                      buffer=c.create_string_buffer(512)
+                      assert library.file_getblock(filesystem,number,block,buffer)==valid
+                      expected=raw[sector*512:sector*512+valid]
+                      assert buffer.raw[:valid]==expected
+                      blocks_checked+=1
+                      if node.mode&0x6000==0x4000:
+                          for offset in range(0,valid-15,16):
+                              entry_number,name=struct.unpack_from('<H14s',expected,offset)
+                              if not entry_number:continue
+                              name=name.split(b'\0')[0]
+                              found=Entry()
+                              assert library.directory_findname(filesystem,name,number,c.byref(found))==0
+                              assert found.number==entry_number
+                              directory_entries+=1
+                  assert library.inode_indexlookup(filesystem,c.byref(node),-1)==-1
+                  assert library.file_getblock(filesystem,number,(size+511)//512,c.create_string_buffer(512))==-1
+              paths=0
+              for line in path.with_suffix('.gold').read_text().splitlines():
+                  match=re.match(r'^Path (.*) (\d+) mode ',line)
+                  if not match:continue
+                  name,expected=match.group(1),int(match.group(2))
+                  assert library.pathname_lookup(filesystem,name.encode())==expected
+                  assert library.pathname_lookup(filesystem,name.replace('/','//').encode())==expected
+                  paths+=1
+              for number in [0,-1,inode_sectors*16+1]:assert library.inode_iget(filesystem,number,c.byref(Inode()))==-1
+              for name in [b'',b'relative',b'/__not_here__',b'/123456789012345']:
+                  assert library.pathname_lookup(filesystem,name)==-1
+              assert library.pathname_lookup(filesystem,b'////')==1
+              libc.free(filesystem)
+              os.close(fd)
+              records.append({'image':image,'inodeSlots':inode_sectors*16,'fileBlocks':blocks_checked,'mappingModes':sorted(mappings),'directoryEntries':directory_entries,'paths':paths,'status':'passed'})
+          assert set().union(*(set(x['mappingModes']) for x in records))=={'direct','single','double'}
+          Path('../results/independent.json').write_text(json.dumps(records,indent=2))
       - uses: actions/upload-artifact@v4
         if: always()
         with:
