@@ -124,14 +124,25 @@ jobs:
           text=command('sleep 30 &'); match=re.search(r'\[(\d+)\] (\d+)',text); assert match,text
           killjob, pid=map(int,match.groups())
           command('slay '+str(killjob)+' 0'); eventually(lambda:not pathlib.Path('/proc/'+str(pid)).exists())
+          text=command('sleep 30 &'); match=re.search(r'\[(\d+)\] (\d+)',text); assert match,text
+          extra_job, extra_pid=map(int,match.groups())
+          command('halt '+str(extra_pid)); eventually(lambda:status(extra_pid)=='T')
+          command('halt '+str(extra_pid)); assert status(extra_pid)=='T'
+          command('cont '+str(extra_job)+' 0'); eventually(lambda:status(extra_pid)!='T')
+          command('cont '+str(extra_job)+' 0'); assert status(extra_pid)!='T'
+          command('slay '+str(extra_pid)); eventually(lambda:not pathlib.Path('/proc/'+str(extra_pid)).exists())
           sh.sendline('sleep 30'); time.sleep(.15); os.kill(sh.pid,signal.SIGTSTP); sh.expect_exact('stsh> ')
           listing=command('jobs'); assert 'Stopped' in listing, listing
           remaining=int(re.search(r'\[(\d+)\]',listing)[1])
           sh.sendline('fg '+str(remaining)); time.sleep(.15); os.kill(sh.pid,signal.SIGINT); sh.expect_exact('stsh> ')
           assert 'Running' not in command('jobs') and 'Stopped' not in command('jobs')
+          before=len(list(pathlib.Path('/proc/'+str(sh.pid)+'/fd').iterdir()))
+          for _ in range(40): command('true | true | true')
+          assert len(list(pathlib.Path('/proc/'+str(sh.pid)+'/fd').iterdir()))==before
+          assert pathlib.Path('/proc/'+str(sh.pid)+'/task/'+str(sh.pid)+'/children').read_text().strip()==''
           command('echo survived')
           sh.sendline('quit'); sh.expect(pexpect.EOF); sh.close(); assert sh.exitstatus==0
-          json.dump({'pipelineProcesses':3,'sharedProcessGroup':True,'foregroundReader':True,'terminalReclaimed':True,'ctrlZ':True,'ctrlC':True,'fg':True,'bg':True,'halt':True,'contByPid':True,'slayByIndex':True,'driverSignalForwarding':True,'allReaped':True},open('../assign4-results/pty.json','w'),indent=2)
+          json.dump({'pipelineProcesses':3,'sharedProcessGroup':True,'foregroundReader':True,'terminalReclaimed':True,'ctrlZ':True,'ctrlC':True,'fg':True,'bg':True,'halt':True,'contByPid':True,'slayByIndex':True,'driverSignalForwarding':True,'allReaped':True,'allControlAddressForms':True,'repeatedPipelines':40,'stableParentFDs':True},open('../assign4-results/pty.json','w'),indent=2)
           PY
       - uses: actions/upload-artifact@v4
         if: always()
