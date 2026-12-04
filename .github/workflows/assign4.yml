@@ -1,0 +1,111 @@
+name: CS110 Assignment 4
+on:
+  push:
+    branches: [edidada/cs110-labs]
+  workflow_dispatch:
+jobs:
+  shell:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build original parser and shell sources
+        working-directory: assign4
+        run: |
+          set -euo pipefail
+          mkdir ../assign4-results
+          sudo apt-get update -qq
+          sudo apt-get install -y libreadline-dev libfl-dev python3-pexpect
+          make stsh INCLUDES=-I../extra/include LDFLAGS='-lreadline -lfl' > ../assign4-results/build.log 2>&1
+      - name: Nonterminal pipelines, redirection and user errors
+        working-directory: assign4
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 - <<'PY'
+          import json, pathlib, subprocess, time
+          commands = '\n'.join([
+              'echo "quoted text"',
+              'head -c 1048576 /dev/zero | cat | wc -c > bytes.txt',
+              'echo longer-first-output > words.txt',
+              'echo short > words.txt',
+              'cat < words.txt | tr a-z A-Z > upper.txt',
+              'missing_cs110_command',
+              'cat < /__missing_cs110_input__',
+              'fg', 'fg abc', 'bg 999', 'slay 0', 'halt 1 999', 'cont -1',
+              'sleep .2 | sleep .2 | sleep .2 > empty.txt',
+              'echo recovered', 'jobs', 'exit', ''
+          ])
+          start = time.monotonic()
+          p = subprocess.run(['./stsh','--suppress-prompt','--no-history'], input=commands, text=True, capture_output=True, timeout=20)
+          pathlib.Path('../assign4-results/nonterminal.stdout').write_text(p.stdout)
+          pathlib.Path('../assign4-results/nonterminal.stderr').write_text(p.stderr)
+          assert p.returncode == 0, p
+          assert 'quoted text\n' in p.stdout and 'recovered\n' in p.stdout
+          assert pathlib.Path('bytes.txt').read_text().strip() == '1048576'
+          assert pathlib.Path('words.txt').read_text() == 'short\n'
+          assert pathlib.Path('upper.txt').read_text() == 'SHORT\n'
+          assert pathlib.Path('empty.txt').stat().st_size == 0
+          assert 'missing_cs110_command:' in p.stderr and '/__missing_cs110_input__:' in p.stderr
+          assert p.stderr.count('expected') >= 7, p.stderr
+          json.dump({'pipeBytes':1048576,'pipelineProcesses':3,'redirectionTruncation':True,'errorRecovery':True,'seconds':time.monotonic()-start},open('../assign4-results/nonterminal.json','w'),indent=2)
+          PY
+      - name: PTY job control, terminal ownership and signal delivery
+        working-directory: assign4
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 - <<'PY'
+          import json, os, pathlib, pexpect, re, signal, time
+          logfile = open('../assign4-results/pty.log', 'w')
+          sh = pexpect.spawn('./stsh', ['--no-history'], encoding='utf-8', timeout=10)
+          sh.logfile = logfile
+          sh.expect_exact('stsh> ')
+          def command(text):
+              sh.sendline(text); sh.expect_exact('stsh> '); return sh.before
+          def status(pid):
+              return pathlib.Path('/proc/'+str(pid)+'/status').read_text().split('State:')[1].splitlines()[0].strip()[0]
+          def eventually(predicate):
+              deadline=time.monotonic()+5
+              while time.monotonic()<deadline:
+                  if predicate(): return
+                  time.sleep(.02)
+              raise AssertionError('state transition timed out')
+          # A foreground reader must own the terminal, then return it on EOF.
+          sh.sendline('cat'); sh.sendline('terminal_payload'); sh.expect('terminal_payload'); sh.sendcontrol('d'); sh.expect_exact('stsh> ')
+          assert os.tcgetpgrp(sh.child_fd) == sh.pid
+          text=command('sleep 30 | sleep 30 | sleep 30 &')
+          match=re.search(r'\[(\d+)\] (\d+) (\d+) (\d+)',text)
+          assert match, text
+          job=int(match[1]); pids=list(map(int,match.groups()[1:]))
+          assert all(os.getpgid(pid)==pids[0] for pid in pids)
+          listing=command('jobs'); assert listing.count('Running')==3,listing
+          command('halt '+str(job)+' 1'); eventually(lambda: status(pids[1])=='T')
+          listing=command('jobs'); assert listing.count('Stopped')==1,listing
+          command('cont '+str(pids[1])); eventually(lambda: status(pids[1])!='T')
+          # Foreground the full pipeline, stop via the actual terminal, resume in background.
+          sh.sendline('fg '+str(job)); time.sleep(.15)
+          assert os.tcgetpgrp(sh.child_fd)==pids[0]
+          sh.sendcontrol('z'); sh.expect_exact('stsh> ')
+          eventually(lambda: all(status(pid)=='T' for pid in pids))
+          assert os.tcgetpgrp(sh.child_fd)==sh.pid
+          command('bg '+str(job)); eventually(lambda: all(status(pid)!='T' for pid in pids))
+          sh.sendline('fg '+str(job)); time.sleep(.15); sh.sendcontrol('c'); sh.expect_exact('stsh> ')
+          eventually(lambda: all(not pathlib.Path('/proc/'+str(pid)).exists() for pid in pids))
+          assert 'sleep' not in command('jobs')
+          # Process-oriented kill and direct signals to shell (driver-style forwarding).
+          text=command('sleep 30 &'); match=re.search(r'\[(\d+)\] (\d+)',text); assert match,text
+          killjob, pid=map(int,match.groups())
+          command('slay '+str(killjob)+' 0'); eventually(lambda:not pathlib.Path('/proc/'+str(pid)).exists())
+          sh.sendline('sleep 30'); time.sleep(.15); os.kill(sh.pid,signal.SIGTSTP); sh.expect_exact('stsh> ')
+          listing=command('jobs'); assert 'Stopped' in listing, listing
+          remaining=int(re.search(r'\[(\d+)\]',listing)[1])
+          sh.sendline('fg '+str(remaining)); time.sleep(.15); os.kill(sh.pid,signal.SIGINT); sh.expect_exact('stsh> ')
+          assert 'Running' not in command('jobs') and 'Stopped' not in command('jobs')
+          command('echo survived')
+          sh.sendline('quit'); sh.expect(pexpect.EOF); sh.close(); assert sh.exitstatus==0
+          json.dump({'pipelineProcesses':3,'sharedProcessGroup':True,'foregroundReader':True,'terminalReclaimed':True,'ctrlZ':True,'ctrlC':True,'fg':True,'bg':True,'halt':True,'contByPid':True,'slayByIndex':True,'driverSignalForwarding':True,'allReaped':True},open('../assign4-results/pty.json','w'),indent=2)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: assign4-results
+          path: assign4-results/
