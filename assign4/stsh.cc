@@ -80,8 +80,8 @@ static bool handleBuiltin(const pipeline& p, const SignalGuard& guard) {
   if (name == "jobs") { cout << joblist; return true; }
   if (name == "fg" || name == "bg") {
     string usage = name + ": expected one existing job number";
-    if (argc != 2) throw STSHException(usage);
-    size_t id = number(c.tokens[1], usage);
+    if (argc != 1) throw STSHException(usage);
+    size_t id = number(c.tokens[0], usage);
     if (!joblist.containsJob(id)) throw STSHException(usage);
     STSHJob& job = joblist.getJob(id);
     job.setState(name == "fg" ? kForeground : kBackground);
@@ -94,15 +94,15 @@ static bool handleBuiltin(const pipeline& p, const SignalGuard& guard) {
   }
   if (name != "slay" && name != "halt" && name != "cont") return false;
   string usage = name + ": expected a live pid, or job number and process index";
-  if (argc != 2 && argc != 3) throw STSHException(usage);
-  unsigned long first = number(c.tokens[1], usage);
+  if (argc != 1 && argc != 2) throw STSHException(usage);
+  unsigned long first = number(c.tokens[0], usage);
   pid_t pid;
-  if (argc == 2) {
+  if (argc == 1) {
     if (!first || !joblist.containsProcess(first)) throw STSHException(usage);
     pid = first;
   } else {
     if (!joblist.containsJob(first)) throw STSHException(usage);
-    size_t index = number(c.tokens[2], usage);
+    size_t index = number(c.tokens[1], usage);
     auto& processes = joblist.getJob(first).getProcesses();
     if (index >= processes.size()) throw STSHException(usage);
     pid = processes[index].getID();
@@ -155,7 +155,11 @@ static void createJob(const pipeline& p, const SignalGuard& guard) {
         bool valid = (in < 0 || dup2(in, STDIN_FILENO) >= 0) && (out < 0 || dup2(out, STDOUT_FILENO) >= 0);
         for (int fd: descriptors) if (fd != gate[1]) close(fd);
         sigprocmask(SIG_SETMASK, guard.oldMask(), NULL);
-        if (valid) execvp(p.commands[i].command, p.commands[i].tokens);
+        char *arguments[kMaxArguments + 2];
+        arguments[0] = const_cast<char *>(p.commands[i].command);
+        size_t arg = 0;
+        do { arguments[arg + 1] = p.commands[i].tokens[arg]; } while (p.commands[i].tokens[arg++]);
+        if (valid) execvp(p.commands[i].command, arguments);
         int error = errno;
         dprintf(STDERR_FILENO, "%s: %s\n", p.commands[i].command, strerror(error));
         _exit(127);
