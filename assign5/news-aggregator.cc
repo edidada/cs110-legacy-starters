@@ -14,7 +14,9 @@
 #include <memory>
 #include <algorithm>
 #include <iterator>
-#include "semaphore.h"
+#include <functional>
+#include <condition_variable>
+#include <list>
 #include <getopt.h>
 #include <libxml/parser.h>
 #include <libxml/catalog.h>
@@ -158,9 +160,57 @@ NewsAggregator::NewsAggregator(const string& rssFeedListURI, bool verbose):
  */
 
 namespace {
-struct JoiningThreads {
-  vector<thread> threads;
-  ~JoiningThreads() { for (thread& t: threads) if (t.joinable()) t.join(); }
+class BoundedThreads {
+  struct Task { thread worker; string host; bool done = false; };
+  size_t limit, perHost;
+  mutex lock;
+  condition_variable changed;
+  list<unique_ptr<Task>> tasks;
+  map<string, size_t> counts;
+  void reap() {
+    for (auto it = tasks.begin(); it != tasks.end();) {
+      if (!(*it)->done) { ++it; continue; }
+      (*it)->worker.join(); // Capacity is reusable only after actual thread termination.
+      --counts[(*it)->host];
+      it = tasks.erase(it);
+    }
+  }
+public:
+  BoundedThreads(size_t limit, size_t perHost): limit(limit), perHost(perHost) {}
+  ~BoundedThreads() { wait(); }
+  void start(const string& host, function<void()> work) {
+    unique_lock<mutex> guard(lock);
+    for (;;) {
+      reap();
+      if (tasks.size() < limit && counts[host] < perHost) break;
+      changed.wait(guard);
+    }
+    unique_ptr<Task> task(new Task);
+    task->host = host;
+    Task *record = task.get();
+    tasks.push_back(std::move(task));
+    ++counts[host];
+    try {
+      record->worker = thread([this, record, work] {
+        work();
+        {
+          lock_guard<mutex> guard(lock);
+          record->done = true;
+        }
+        changed.notify_all();
+      });
+    } catch (...) {
+      --counts[host]; tasks.pop_back(); throw;
+    }
+  }
+  void wait() {
+    unique_lock<mutex> guard(lock);
+    for (;;) {
+      reap();
+      if (tasks.empty()) return;
+      changed.wait(guard);
+    }
+  }
 };
 struct CombinedArticle {
   Article article;
@@ -175,10 +225,8 @@ void NewsAggregator::processAllFeeds() {
     return;
   }
   log.noteFullRSSFeedListDownloadEnd();
-  semaphore feedPermits(5), articlePermits(18);
   mutex stateLock;
   set<string> attempted{rssFeedListURI};
-  map<string, unique_ptr<semaphore>> serverPermits;
   map<pair<string, string>, CombinedArticle> combined;
   vector<pair<string, string>> feeds;
   for (const auto& feed: list.getFeeds()) {
@@ -186,36 +234,24 @@ void NewsAggregator::processAllFeeds() {
     else log.noteSingleFeedDownloadSkipped(feed.first);
   }
   {
-    JoiningThreads feedThreads;
+    BoundedThreads articleThreads(18, 8);
+    BoundedThreads feedThreads(5, 5);
     for (const auto& entry: feeds) {
-      feedPermits.wait();
-      try {
-        feedThreads.threads.emplace_back([&, entry] {
-          feedPermits.signal(on_thread_exit);
-          JoiningThreads articleThreads;
+        feedThreads.start("", [&, entry] {
           try {
             log.noteSingleFeedDownloadBeginning(entry.first);
             RSSFeed feed(entry.first);
             feed.parse();
             log.noteSingleFeedDownloadEnd(entry.first);
             for (const Article& article: feed.getArticles()) {
-              semaphore *serverPermit;
               {
                 lock_guard<mutex> lock(stateLock);
                 if (!attempted.insert(article.url).second) {
                   log.noteSingleArticleDownloadSkipped(article);
                   continue;
                 }
-                auto& permit = serverPermits[getURLServer(article.url)];
-                if (!permit) permit.reset(new semaphore(8));
-                serverPermit = permit.get();
               }
-              serverPermit->wait();
-              articlePermits.wait();
-              try {
-                articleThreads.threads.emplace_back([&, article, serverPermit] {
-                  serverPermit->signal(on_thread_exit);
-                  articlePermits.signal(on_thread_exit);
+                articleThreads.start(getURLServer(article.url), [&, article] {
                   try {
                     log.noteSingleArticleDownloadBeginning(article);
                     HTMLDocument document(article.url);
@@ -236,15 +272,13 @@ void NewsAggregator::processAllFeeds() {
                     }
                   } catch (const exception&) { log.noteSingleArticleDownloadFailure(article); }
                 });
-              } catch (...) {
-                articlePermits.signal(); serverPermit->signal(); throw;
-              }
             }
             log.noteAllArticlesHaveBeenScheduled(entry.second);
           } catch (const exception&) { log.noteSingleFeedDownloadFailure(entry.first); }
         });
-      } catch (...) { feedPermits.signal(); throw; }
     }
+    feedThreads.wait();
+    articleThreads.wait();
   }
   for (const auto& entry: combined) index.add(entry.second.article, entry.second.tokens);
   log.noteAllRSSFeedsDownloadEnd();
