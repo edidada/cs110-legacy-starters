@@ -111,6 +111,32 @@ jobs:
           assert retries==12,retries
           Path('../assign8-results/wine-check.json').write_text(json.dumps({'status':'passed','mappedRecords':mapped,'countries':len(actual),'forcedMapperRetries':retries,'averages':actual,'originalStanfordChunks':False},indent=2))
           PY
+      - name: Independently verify map-only mode
+        working-directory: assign8
+        env:
+          CS110_LOCAL_WORKERS: '1'
+        run: |
+          set -euo pipefail
+          mkdir map-only-intermediate map-only-output
+          sed -e 's@files/intermediate@map-only-intermediate@' -e 's@files/output@map-only-output@' local-odyssey.cfg > map-only.cfg
+          timeout 180 ./mr --mapper ./mrm --reducer ./mrr --config map-only.cfg --port 27320 --map-only > ../assign8-results/map-only.log 2>&1
+          python3 - <<'PY'
+          from pathlib import Path
+          import collections,json
+          expected=collections.Counter()
+          for p in Path('slink/odyssey-full').glob('*.input'):
+              for word in p.read_bytes().split():
+                  key=bytes(x for x in word if 48<=x<=57 or 65<=x<=90 or 97<=x<=122).lower().decode()
+                  if key:expected[key]+=1
+          actual=collections.Counter()
+          for p in Path('map-only-intermediate').glob('*.mapped'):
+              for line in p.read_text().splitlines():
+                  key,value=line.split();actual[key]+=int(value)
+          assert actual==expected and not list(Path('map-only-output').iterdir())
+          Path('../assign8-results/map-only-check.json').write_text(json.dumps({'status':'passed','totalWords':sum(actual.values()),'distinctWords':len(actual),'mappedFiles':len(list(Path('map-only-intermediate').glob('*.mapped'))),'outputFiles':0},indent=2))
+          PY
+          cp -r map-only-intermediate ../assign8-results/
+          sha256sum *.cc *.h ../lab7/wine-ratings-*.cc > ../assign8-results/source.sha256
       - uses: actions/upload-artifact@v4
         if: always()
         with:
