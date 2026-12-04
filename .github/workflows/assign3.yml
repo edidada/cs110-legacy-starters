@@ -153,6 +153,51 @@ jobs:
           assert 'Extracting system call' not in p.stdout
           assert 'Program exited normally with status 18' in p.stdout
           PY
+      - name: Trace signal delivery and string page boundaries
+        working-directory: assign3
+        run: |
+          set -euo pipefail
+          cat > ../assign3-results/trace-boundaries.c <<'C'
+          #include <assert.h>
+          #include <errno.h>
+          #include <fcntl.h>
+          #include <signal.h>
+          #include <string.h>
+          #include <sys/mman.h>
+          #include <sys/syscall.h>
+          #include <unistd.h>
+          static volatile sig_atomic_t seen = 0;
+          static void handler(int sig) { seen += sig == SIGUSR1 ? 1 : 2; }
+          int main(void) {
+            signal(SIGUSR1, handler); signal(SIGTRAP, handler);
+            raise(SIGUSR1); raise(SIGTRAP); assert(seen == 3);
+            long page = sysconf(_SC_PAGESIZE);
+            char *region = mmap(0, page * 2, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            assert(region != MAP_FAILED);
+            assert(mprotect(region + page, page, PROT_NONE) == 0);
+            char *name = region + page - 5; memcpy(name, "edge", 5);
+            assert(syscall(SYS_openat, AT_FDCWD, name, O_RDONLY, 0) == -1 && errno == ENOENT);
+            assert(syscall(SYS_openat, AT_FDCWD, (void *)1, O_RDONLY, 0) == -1 && errno == EFAULT);
+            assert(munmap(region, page * 2) == 0);
+            return 23;
+          }
+          C
+          gcc -Wall -Wextra ../assign3-results/trace-boundaries.c -o ../assign3-results/trace-boundaries >> ../assign3-results/build.log 2>&1
+          python3 - <<'PY'
+          import json, subprocess
+          runs = []
+          for mode in [[], ['--simple']]:
+              p = subprocess.run(['./trace'] + mode + ['../assign3-results/trace-boundaries'], capture_output=True, text=True, timeout=20)
+              label = 'simple' if mode else 'full'
+              open('../assign3-results/trace-boundaries-'+label+'.txt', 'w').write(p.stdout+p.stderr)
+              assert p.returncode == 23, p
+              assert 'Program exited normally with status 23' in p.stdout
+              if not mode:
+                  assert 'openat(-100, "edge", 0, 0) = -1 ENOENT' in p.stdout, p.stdout
+                  assert 'openat(-100, 0x1, 0, 0) = -1 EFAULT' in p.stdout, p.stdout
+              runs.append({'mode':label, 'exit':p.returncode, 'signalsHandled':2, 'pageBoundaryString':True, 'invalidStringPointer':True})
+          json.dump(runs, open('../assign3-results/trace-boundaries.json', 'w'), indent=2)
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
