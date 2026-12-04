@@ -31,7 +31,8 @@ jobs:
           # descriptors before exec, rather than hiding them in the audit.
           for name in ['nonsense','leak-control']:
               log='clean' if name=='nonsense' else name
-              subprocess.run(['valgrind','--track-fds=all','--leak-check=full','--error-exitcode=99','--log-file=../lab1-results/'+log+'.log','../lab1-results/'+name],close_fds=True,check=True)
+              with open('../lab1-results/'+log+'.log','wb') as output:
+                  subprocess.run(['valgrind','--track-fds=all','--leak-check=full','--error-exitcode=99','--log-fd=2','../lab1-results/'+name],stderr=output,close_fds=True,check=True)
           subprocess.run(['strace','-o','../lab1-results/strace.log','-e','trace=openat,dup,dup2,close','../lab1-results/nonsense'],close_fds=True,check=True)
           PY
           python3 - <<'PY'
