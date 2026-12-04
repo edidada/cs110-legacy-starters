@@ -55,9 +55,9 @@ jobs:
             char *a[]={sh,option,producer,NULL},*b[]={sh,option,consumer,NULL};
             pipeline(a,b,pids);waitok(pids[0]);waitok(pids[1]);
             std::ifstream bytes("../assign3-results/pipeline-bytes.txt");int count;bytes>>count;assert(count==1048576);
+            char yes[]="true";
             for(int input=0;input<2;input++)for(int output=0;output<2;output++) {
-              char text[]="if [ -n \"$CHECK_INPUT\" ]; then cat; else printf child; fi";
-              char sink[]="cat >/dev/null",print[]="printf child",pass[]="cat",yes[]="true";
+              char sink[]="cat >/dev/null",print[]="printf child",pass[]="cat";
               char *command[]={sh,option,input?(output?pass:sink):(output?print:yes),NULL};
               subprocess_t child=subprocess(command,input,output);
               assert((child.supplyfd>=0)==bool(input));assert((child.ingestfd>=0)==bool(output));
