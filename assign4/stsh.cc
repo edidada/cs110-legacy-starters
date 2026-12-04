@@ -156,9 +156,17 @@ static void createJob(const pipeline& p, const SignalGuard& guard) {
         for (int fd: descriptors) if (fd != gate[1]) close(fd);
         sigprocmask(SIG_SETMASK, guard.oldMask(), NULL);
         char *arguments[kMaxArguments + 2];
+        string values[kMaxArguments + 1];
         arguments[0] = const_cast<char *>(p.commands[i].command);
         size_t arg = 0;
-        do { arguments[arg + 1] = p.commands[i].tokens[arg]; } while (p.commands[i].tokens[arg++]);
+        for (; p.commands[i].tokens[arg]; ++arg) {
+          values[arg] = p.commands[i].tokens[arg];
+          // The supplied scanner groups quoted text but retains its delimiters.
+          if (values[arg].size() >= 2 && values[arg].front() == '"' && values[arg].back() == '"')
+            values[arg] = values[arg].substr(1, values[arg].size() - 2);
+          arguments[arg + 1] = const_cast<char *>(values[arg].c_str());
+        }
+        arguments[arg + 1] = NULL;
         if (valid) execvp(p.commands[i].command, arguments);
         int error = errno;
         dprintf(STDERR_FILENO, "%s: %s\n", p.commands[i].command, strerror(error));
