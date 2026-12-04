@@ -16,12 +16,12 @@ jobs:
           mkdir ../assign4-results
           sudo apt-get update -qq
           sudo apt-get install -y libreadline-dev libfl-dev python3-pexpect
-          make stsh INCLUDES=-I../extra/include LDFLAGS='-lreadline -lfl' > ../assign4-results/build.log 2>&1
+          make stsh INCLUDES=-I../extra/include LDFLAGS='-lreadline -l:libfl.a' > ../assign4-results/build.log 2>&1
       - name: Original supplied driver and eleven trace scripts
         working-directory: assign4
         run: |
           set -euo pipefail
-          make -B spin conduit LDFLAGS='-lreadline -lfl' >> ../assign4-results/build.log 2>&1
+          make -B spin conduit LDFLAGS='-lreadline -l:libfl.a' >> ../assign4-results/build.log 2>&1
           chmod +x stsh-driver
           /usr/bin/python3 - <<'PY'
           import json, pathlib, subprocess
