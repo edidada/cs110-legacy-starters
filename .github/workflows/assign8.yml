@@ -61,6 +61,56 @@ jobs:
           assert actual==expected,(len(actual),len(expected),list((expected-collections.Counter(actual)).items())[:10])
           Path('../assign8-results/odyssey-check.json').write_text(json.dumps({'status':'passed','inputChunks':12,'distinctWords':len(expected),'totalWords':sum(expected.values()),'outputFiles':len(list(Path('files/output').glob('*.output'))),'transport':'actual TCP; local worker processes; not SSH/myth'},indent=2))
           PY
+      - name: Real wine dataset through TCP framework with retry injection
+        working-directory: assign8
+        env:
+          CS110_LOCAL_WORKERS: '1'
+        run: |
+          set -euo pipefail
+          for kind in mapper reducer; do
+            g++ -std=c++11 -g "../lab7/wine-ratings-$kind.cc" -o "wine-$kind"
+          done
+          curl --fail --location --retry 3 'https://raw.githubusercontent.com/rfordatascience/tidytuesday/4dc81d178d8c05b731a9fbbc016b602824909084/data/2019/2019-05-28/winemag-data-130k-v2.csv' -o ../assign8-results/wine-source.csv
+          python3 - <<'PY'
+          from pathlib import Path
+          import csv,hashlib,json,collections
+          data=Path('../assign8-results/wine-source.csv').read_bytes()
+          assert len(data)==52908706
+          assert hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()=='73c5245e75b21d04b438b8384163061e4673fa92'
+          Path('wine-input').mkdir();Path('wine-intermediate').mkdir();Path('wine-output').mkdir()
+          files=[open(f'wine-input/{i:05}.input','w',newline='') for i in range(12)]
+          writers=[csv.writer(f) for f in files];sums=collections.Counter();counts=collections.Counter();total=skipped=accepted=0
+          with Path('../assign8-results/wine-source.csv').open(newline='') as f:
+              for row in csv.DictReader(f):
+                  total+=1
+                  if not row['country'] or not row['points']:skipped+=1;continue
+                  country=row['country'];score=int(row['points']);assert 0<=score<=100
+                  writers[accepted%12].writerow([accepted,country,score]);accepted+=1
+                  key=country.replace(' ','-');sums[key]+=score;counts[key]+=1
+          for f in files:f.close()
+          Path('../assign8-results/wine-oracle.json').write_text(json.dumps({'rows':total,'accepted':accepted,'skippedMissingCountryOrPoints':skipped,'countries':len(counts),'sum':dict(sums),'count':dict(counts),'sourceSHA256':hashlib.sha256(data).hexdigest()},indent=2))
+          Path('wine.cfg').write_text('mapper wine-retry\nreducer wine-reducer\nnum-mappers 4\nnum-reducers 3\ninput-path wine-input\nintermediate-path wine-intermediate\noutput-path wine-output\n')
+          Path('wine-retry').write_text('#!/bin/sh\nif mkdir "$1.first-attempt" 2>/dev/null; then\n  printf "POISON 100\\n" > "$2"\n  exit 1\nfi\nexec ./wine-mapper "$@"\n')
+          Path('wine-retry').chmod(0o755)
+          PY
+          timeout 180 ./mr --mapper ./mrm --reducer ./mrr --config wine.cfg --port 27319 > ../assign8-results/wine.log 2>&1
+          cp -r wine-intermediate wine-output ../assign8-results/
+          python3 - <<'PY'
+          from pathlib import Path
+          import json,math
+          oracle=json.loads(Path('../assign8-results/wine-oracle.json').read_text());actual={}
+          for p in Path('wine-output').glob('*.output'):
+              for line in p.read_text().splitlines():
+                  key,value=line.split();assert key not in actual
+                  actual[key]=float(value)
+          assert set(actual)==set(oracle['count'])
+          for key,count in oracle['count'].items():assert math.isclose(actual[key],oracle['sum'][key]/count,rel_tol=1e-13)
+          mapped=sum(len(p.read_text().splitlines()) for p in Path('wine-intermediate').glob('*.mapped'))
+          assert mapped==oracle['accepted'],(mapped,oracle['accepted'])
+          retries=Path('../assign8-results/wine.log').read_text().count('so rescheduling.')
+          assert retries==12,retries
+          Path('../assign8-results/wine-check.json').write_text(json.dumps({'status':'passed','mappedRecords':mapped,'countries':len(actual),'forcedMapperRetries':retries,'averages':actual,'originalStanfordChunks':False},indent=2))
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
