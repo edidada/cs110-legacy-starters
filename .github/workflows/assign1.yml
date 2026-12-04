@@ -1,0 +1,198 @@
+name: CS110 Assignment 1
+on:
+  push:
+    branches: [edidada/cs110-labs]
+  workflow_dispatch:
+jobs:
+  imdb:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Original Makefile and original database
+        working-directory: assign1
+        run: |
+          set -euo pipefail
+          mkdir ../assign1-results
+          sudo apt-get update -qq
+          sudo apt-get install -y valgrind
+          make clean > ../assign1-results/build.log 2>&1
+          make -j2 >> ../assign1-results/build.log 2>&1
+          sudo mkdir -p /usr/class/cs110/samples/assign1
+          sudo ln -s "$PWD/slink/actordata" /usr/class/cs110/samples/assign1/actordata
+          sudo ln -s "$PWD/slink/moviedata" /usr/class/cs110/samples/assign1/moviedata
+          chmod +x slink/imdbtest_soln slink/search_soln
+      - name: Original sanity cases compared to supplied reference executables
+        working-directory: assign1
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import configparser,hashlib,json,pathlib,re,shlex,subprocess
+          out=pathlib.Path('../assign1-results'); config=configparser.ConfigParser(interpolation=None); config.read('slink/SANITY.ini.txt'); results=[]
+          for section in config.sections():
+              if not config.has_option(section,'command'): continue
+              args=shlex.split(config[section]['command']); program=args[0][1:]; args=args[1:]
+              actual=subprocess.run(['./'+program,*args],capture_output=True,timeout=40,check=True).stdout
+              expected=subprocess.run(['./slink/'+program+'_soln',*args],capture_output=True,timeout=40,check=True).stdout
+              (out/(section+'-actual.txt')).write_bytes(actual);(out/(section+'-reference.txt')).write_bytes(expected)
+              if program=='imdbtest': assert actual==expected,(section,actual,expected)
+              else:
+                  def endpoints_and_length(data):
+                      rows=re.findall(rb'^(.*?) was in ".*" \([0-9]+\) with (.*?)\.$',data,re.M)
+                      assert rows,data
+                      return rows[0][0],rows[-1][1],len(rows)
+                  assert endpoints_and_length(actual)==endpoints_and_length(expected),(section,actual,expected)
+              results.append({'case':section,'program':program,'match':'exact bytes' if program=='imdbtest' else 'endpoints and shortest length'})
+          assert len(results)==10
+          images={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in [pathlib.Path('slink/actordata'),pathlib.Path('slink/moviedata')]}
+          (out/'original-sanity.json').write_text(json.dumps({'cases':results,'databaseSHA256':images},indent=2))
+          PY
+      - name: Independent binary decoder, generated images and shortest-path oracle
+        working-directory: assign1
+        run: |
+          set -euo pipefail
+          cat > ../assign1-results/query.cc <<'CPP'
+          #include "imdb.h"
+          #include <iostream>
+          #include <sstream>
+          #include <string>
+          using namespace std;
+          string hex(const string& value) {
+            const char *digits="0123456789abcdef"; string result;
+            for(unsigned char c:value){result+=digits[c>>4];result+=digits[c&15];}
+            return result;
+          }
+          int main(int argc,char **argv) {
+            if(argc!=2)return 1; imdb db(argv[1]);
+            if(!db.good())return 2;
+            string line;
+            while(getline(cin,line)) {
+              if(line.substr(0,2)=="A\t") {
+                vector<film> items{{"stale",1900}};bool found=db.getCredits(line.substr(2),items);
+                cout<<found<<'\t'<<items.size();
+                for(const auto& item:items)cout<<'\t'<<hex(item.title)<<'\t'<<item.year;
+              } else {
+                size_t tab=line.find('\t',2);film key{line.substr(tab+1),stoi(line.substr(2,tab-2))};
+                vector<string> items{"stale"};bool found=db.getCast(key,items);
+                cout<<found<<'\t'<<items.size();
+                for(const auto& item:items)cout<<'\t'<<hex(item);
+              }
+              cout<<'\n';
+            }
+          }
+          CPP
+          g++ -std=c++14 -g -I. ../assign1-results/query.cc imdb.cc -o ../assign1-results/query >> ../assign1-results/build.log 2>&1
+          python3 - <<'PY'
+          import collections,hashlib,json,mmap,os,pathlib,random,re,struct,subprocess
+          out=pathlib.Path('../assign1-results');rng=random.Random(110)
+          def align(n,a): return (n+a-1)//a*a
+          class Decoder:
+              def __init__(self,d):
+                  self.files=[open(pathlib.Path(d)/name,'rb') for name in ['actordata','moviedata']]
+                  self.a,self.m=[mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ) for f in self.files]
+                  self.na=struct.unpack_from('<i',self.a)[0];self.nm=struct.unpack_from('<i',self.m)[0]
+              def text(self,b,p): return b[p:b.find(b'\0',p)].decode('utf-8')
+              def offset(self,b,i): return struct.unpack_from('<i',b,4+4*i)[0]
+              def actor(self,p):
+                  name=self.text(self.a,p);q=p+align(len(name.encode())+1,2);n=struct.unpack_from('<H',self.a,q)[0];q=align(q+2,4)
+                  return name,list(struct.unpack_from('<'+str(n)+'i',self.a,q))
+              def movie(self,p):
+                  title=self.text(self.m,p);q=p+len(title.encode())+1;year=1900+self.m[q];q=align(q+1,2);n=struct.unpack_from('<H',self.m,q)[0];q=align(q+2,4)
+                  return (title,year),list(struct.unpack_from('<'+str(n)+'i',self.m,q))
+              def close(self):
+                  self.a.close();self.m.close()
+                  for f in self.files:f.close()
+          def check_queries(directory,decoder,actor_ids,movie_ids,label):
+              commands=[];expected=[]
+              for i in actor_ids:
+                  name,offsets=decoder.actor(decoder.offset(decoder.a,i));films=[decoder.movie(p)[0] for p in offsets]
+                  commands.append('A\t'+name)
+                  fields=['1',str(len(films))]
+                  for title,year in films:fields += [title.encode().hex(),str(year)]
+                  expected.append('\t'.join(fields))
+              for i in movie_ids:
+                  (title,year),offsets=decoder.movie(decoder.offset(decoder.m,i));cast=[decoder.actor(p)[0] for p in offsets]
+                  commands.append('F\t'+str(year)+'\t'+title);expected.append('\t'.join(['1',str(len(cast)),*[name.encode().hex() for name in cast]]))
+              for command in ['A\t','A\t!Missing Actor','A\tzzzzzzzzzzzzzzzzzzzz','F\t1900\t!Missing Movie','F\t1900\tzzzzzzzzzzzzzzzzzzzz']:
+                  commands.append(command);expected.append('0\t0')
+              data=('\n'.join(commands)+'\n').encode();(out/(label+'-queries.txt')).write_bytes(data)
+              process=subprocess.run([str(out/'query'),str(directory)],input=data,capture_output=True,check=True,timeout=60)
+              actual=process.stdout.decode().splitlines();assert len(actual)==len(expected)
+              for i,(a,e) in enumerate(zip(actual,expected)):assert a==e,(label,i,commands[i],a[:500],e[:500])
+              (out/(label+'-answers.txt')).write_bytes(process.stdout)
+              return len(commands)
+          real=Decoder('slink')
+          real_count=check_queries('slink',real,sorted(set([0,real.na-1,*rng.sample(range(real.na),1024)])),sorted(set([0,real.nm-1,*rng.sample(range(real.nm),1024)])),'original')
+          summary={'originalActors':real.na,'originalMovies':real.nm,'originalQueries':real_count};real.close()
+          # Independent encoder: sorted offsets, variable record sizes, uint16 counts,
+          # unsigned year byte, padding at both the 2-byte and 4-byte boundaries.
+          fixture=out/'fixture';fixture.mkdir()
+          actors={name:set() for name in ['A','BB','CCC','DDDD','Isolated','Hub',*[f'Chain{i}' for i in range(8)],*[f'Extra{i:03}' for i in range(300)],*[f'Random{i:02}' for i in range(30)]]}
+          movies={}
+          def add(title,year,cast):
+              key=(title,year);movies[key]=sorted(cast)
+              for name in cast:actors[name].add(key)
+          for i in range(7):add('Chain film '+str(i),2000+i,['Chain'+str(i),'Chain'+str(i+1)])
+          for i in range(300):add('Hub film '+str(i),1900+i%256,['Hub','Extra'+str(i).zfill(3)])
+          add('Huge Cast',2155,['Hub',*[f'Extra{i:03}' for i in range(300)]])
+          add('Remake',1900,['A','BB']);add('Remake',2028,['BB','CCC']);add('Remake',2155,['CCC','DDDD'])
+          add('Empty',2000,[])
+          for i in range(50):add('Random '+str(i),1950+i,rng.sample([f'Random{j:02}' for j in range(30)],rng.randrange(2,8)))
+          def record(name,links,year=None):
+              raw=name.encode()+b'\0'
+              if year is not None:raw+=bytes([year-1900])
+              raw+=b'\0'*(align(len(raw),2)-len(raw));raw+=struct.pack('<H',len(links));raw+=b'\0'*(align(len(raw),4)-len(raw))
+              return raw+struct.pack('<'+str(len(links))+'i',*links)
+          names=sorted(actors);films=sorted(movies)
+          def offsets(records):
+              cursor=4+4*len(records);result=[]
+              for r in records:result.append(cursor);cursor+=len(r)
+              return result
+          actor_offsets=dict(zip(names,offsets([record(n,[0]*len(actors[n])) for n in names])))
+          movie_offsets=dict(zip(films,offsets([record(t,[0]*len(movies[t,y]),y) for t,y in films])))
+          for filename,records in [('actordata',[record(n,[movie_offsets[f] for f in sorted(actors[n])]) for n in names]),('moviedata',[record(t,[actor_offsets[n] for n in movies[t,y]],y) for t,y in films])]:
+              raw=struct.pack('<i',len(records))+struct.pack('<'+str(len(records))+'i',*offsets(records))+b''.join(records);(fixture/filename).write_bytes(raw)
+          synthetic=Decoder(fixture);summary['syntheticQueries']=check_queries(fixture,synthetic,range(synthetic.na),range(synthetic.nm),'synthetic');synthetic.close()
+          def distance(a,b):
+              q=collections.deque([(a,0)]);seen={a}
+              while q:
+                  name,d=q.popleft()
+                  if name==b:return d
+                  for f in actors[name]:
+                      for other in movies[f]:
+                          if other not in seen:seen.add(other);q.append((other,d+1))
+              return None
+          pairs=[('Chain0','Chain6'),('Chain6','Chain0'),('Chain0','Chain7'),('Chain0','Isolated'),('A','DDDD'),('A','A'),('Hub','Extra299')]
+          pairs += [(f'Random{rng.randrange(30):02}',f'Random{rng.randrange(30):02}') for _ in range(100)]
+          env=dict(os.environ,CS110_IMDB_DATA=str(fixture.resolve()));results=[]
+          for i,(a,b) in enumerate(pairs):
+              d=distance(a,b);p=subprocess.run(['./search',a,b],env=env,capture_output=True,check=True,timeout=10);text=p.stdout.decode()
+              (out/f'path-{i:03}.txt').write_bytes(p.stdout)
+              rows=re.findall(r'^(.*?) was in "(.*)" \(([0-9]+)\) with (.*?)\.$',text,re.M)
+              if d is None or d>6:assert not rows and 'No path' in text,(a,b,d,text)
+              elif d==0:assert text=='[Empty path]\n',(a,b,text)
+              else:
+                  assert len(rows)==d and rows[0][0]==a and rows[-1][3]==b,(a,b,d,text)
+                  previous=a
+                  for source,title,year,target in rows:
+                      assert source==previous and source in movies[title,int(year)] and target in movies[title,int(year)]
+                      previous=target
+              results.append({'from':a,'to':b,'distance':d,'reported':len(rows)})
+          # CLI and failed mapping paths must remain clean and return explicit failure.
+          assert subprocess.run(['./search'],capture_output=True).returncode==1
+          assert subprocess.run(['./search','Unknown','A'],env=env,capture_output=True).returncode==3
+          missing=out/'missing';missing.mkdir();empty=out/'empty';empty.mkdir()
+          for name in ['actordata','moviedata']:(empty/name).write_bytes(b'')
+          for directory in [missing,empty]:
+              e=dict(os.environ,CS110_IMDB_DATA=str(directory.resolve()))
+              assert subprocess.run(['./search','A','BB'],env=e,capture_output=True).returncode==2
+          summary.update(syntheticActors=len(names),syntheticMovies=len(films),paths=results,status='passed')
+          (out/'independent.json').write_text(json.dumps(summary,indent=2))
+          PY
+          valgrind --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all --error-exitcode=99 ../assign1-results/query ../assign1-results/fixture < ../assign1-results/synthetic-queries.txt > ../assign1-results/valgrind-query-output.txt 2> ../assign1-results/valgrind-query.log
+          CS110_IMDB_DATA="$PWD/../assign1-results/fixture" valgrind --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all --error-exitcode=99 ./search Chain0 Chain6 > ../assign1-results/valgrind-search-output.txt 2> ../assign1-results/valgrind-search.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cs110-assign1-evidence
+          path: assign1-results/
