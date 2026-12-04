@@ -79,6 +79,36 @@ jobs:
           gcc -std=gnu99 -c pipeline.c -o ../assign3-results/pipeline.o
           g++ -std=c++11 -Wall -Wextra -I. ../assign3-results/process-tests.cc subprocess.cc ../assign3-results/pipeline.o -pthread -o ../assign3-results/process-tests >> ../assign3-results/build.log 2>&1
           timeout 30 ../assign3-results/process-tests
+      - name: Farm scheduling and complete result multiset
+        working-directory: assign3
+        run: |
+          set -euo pipefail
+          g++ -std=c++11 -Wall -Wextra farm.cc subprocess.cc -o farm >> ../assign3-results/build.log 2>&1
+          python3 - <<'PY'
+          import collections, json, os, re, subprocess
+          cpus = sorted(os.sched_getaffinity(0))[:2]
+          command = ['taskset', '-c', ','.join(map(str, cpus)), './farm']
+          numbers = [1, 2, 12, 1001, 10001, 12345, 97, 1024] * 8
+          runs = []
+          for label, values in [('empty', []), ('batch', numbers)]:
+              result = subprocess.run(command, input=''.join(str(n)+'\n' for n in values), text=True, capture_output=True, timeout=60)
+              open('../assign3-results/farm-'+label+'.txt', 'w').write(result.stdout + result.stderr)
+              assert result.returncode == 0, result
+              workers = re.findall(r'Worker (\d+) is set to run on CPU (\d+)\.', result.stdout)
+              assert len(workers) == len(cpus), workers
+              assert sorted(int(cpu) for _, cpu in workers) == cpus
+              lines = re.findall(r'^(\d+) = ([0-9 *]+) \[pid: (\d+), time: [^\]]+\]$', result.stdout, re.M)
+              assert collections.Counter(int(n) for n, _, _ in lines) == collections.Counter(values)
+              for n, factors, pid in lines:
+                  product = 1
+                  for factor in map(int, factors.split(' * ')):
+                      assert factor == 1 or (factor > 1 and all(factor % d for d in range(2, __import__('math').isqrt(factor)+1)))
+                      product *= factor
+                  assert product == int(n)
+                  assert pid in {pid for pid, _ in workers}
+              runs.append({'case': label, 'results': len(lines), 'workers': workers})
+          json.dump(runs, open('../assign3-results/farm.json', 'w'), indent=2)
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
