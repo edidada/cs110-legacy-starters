@@ -96,7 +96,10 @@ jobs:
                   time.sleep(.02)
               raise AssertionError('state transition timed out')
           # A foreground reader must own the terminal, then return it on EOF.
-          sh.sendline('cat'); sh.sendline('terminal_payload'); sh.expect('terminal_payload'); sh.sendcontrol('d'); sh.expect_exact('stsh> ')
+          sh.sendline('cat > terminal-reader.txt')
+          eventually(lambda: os.tcgetpgrp(sh.child_fd) != sh.pid)
+          sh.sendline('terminal_payload'); sh.expect('terminal_payload'); sh.sendcontrol('d'); sh.expect_exact('stsh> ')
+          assert pathlib.Path('terminal-reader.txt').read_text() == 'terminal_payload\n'
           assert os.tcgetpgrp(sh.child_fd) == sh.pid
           text=command('sleep 30 | sleep 30 | sleep 30 &')
           match=re.search(r'\[(\d+)\] (\d+) (\d+) (\d+)',text)
