@@ -1,0 +1,420 @@
+{
+  "source": {
+    "repository": "pengwubj/CS110",
+    "commit": "336017592c1413a4be2e58f1f548a8ddd3d906dd",
+    "prefix": "assign/assign8 - MapReduce/",
+    "files": [
+      {
+        "path": "Makefile",
+        "gitBlob": "d74380fe2bb305c9950870f1c911a44afc57476e",
+        "sha256": "21911c6780c83f5c5e0a26dcff5a9d4956ab2227e2e1d98238d9d3d2c4616a7f",
+        "bytes": 3546
+      },
+      {
+        "path": "client-socket.cc",
+        "gitBlob": "380f5fe87f0d38b3776f6ba0bce624b762bebd64",
+        "sha256": "c64d521b8fcb3c55b39da6eb93b166d0203ddd809c4f7f72f591d0930a34037e",
+        "bytes": 1138
+      },
+      {
+        "path": "client-socket.h",
+        "gitBlob": "5bfca8cc78c3b98c260543dca7ce137c625f774e",
+        "sha256": "c11cd6f256700d8f7d4530e22019066f710a37e1a55f873ef78301a8bbe1a642",
+        "bytes": 793
+      },
+      {
+        "path": "group-by-key.py",
+        "gitBlob": "ad1eb8b99b5ac25405087c70bd59acfe7092bac5",
+        "sha256": "9fc96b3e7d2107fe66c4efb20bccbf1edd12cdd94734de264f076232b7cbc934",
+        "bytes": 433
+      },
+      {
+        "path": "mapreduce-mapper.cc",
+        "gitBlob": "f006c453069e4c8fcdaa277f133efee2eb3a7715",
+        "sha256": "d0bbd83c979f76319a0fb05d33106ea174da99904c15e96b8eb442cd5fefc7ff",
+        "bytes": 1915
+      },
+      {
+        "path": "mapreduce-mapper.h",
+        "gitBlob": "49bc9c0ada6910453b90bf9d934c4a514049e256",
+        "sha256": "e0ee43f0f2ff7ff69cabeb573dad45e3afd79cb7b17f364f1e5997693f0bea91",
+        "bytes": 1330
+      },
+      {
+        "path": "mapreduce-reducer.cc",
+        "gitBlob": "890ea2cbde14af0c564f7b89b9717ba4e955cf41",
+        "sha256": "b668e956e758f47e62d486decb756892a76b116bdb5939dcf6b824ab17d723f9",
+        "bytes": 1755
+      },
+      {
+        "path": "mapreduce-reducer.h",
+        "gitBlob": "b5197df9e6d3223e44c2504d97762db36b238870",
+        "sha256": "b0a72a4186a81606dc27555f545eca4e1c14786ae56fdae2ba6966c036f29b54",
+        "bytes": 1103
+      },
+      {
+        "path": "mapreduce-server-exception.h",
+        "gitBlob": "78122ce40adfc0f5a06b55320b634b8abd623de0",
+        "sha256": "94734f60b9cbd4aea7f2120e183e57dcd3c039bc9ffddc941f1c372415aadb15",
+        "bytes": 658
+      },
+      {
+        "path": "mapreduce-server.cc",
+        "gitBlob": "ea1f157e1d161ee4557a8877cb4edc29f249a053",
+        "sha256": "b5441f5045f5a6e98fb6364617382d38977cd9bfc51f722d22db5fe8801748e3",
+        "bytes": 25532
+      },
+      {
+        "path": "mapreduce-server.cc.patch",
+        "gitBlob": "b21e5f1b026c1125abc1dc732fec9658ce054c93",
+        "sha256": "370c3c69517bcc0939f830700e7ce6d96753829e3f0852969a12678932ff6154",
+        "bytes": 2232
+      },
+      {
+        "path": "mapreduce-server.h",
+        "gitBlob": "41a02a5b0a22355c78b208235c5cf8db543d0404",
+        "sha256": "d9c23ff040f65e2f7db406a6b080c57f03c3de77ce6df9322979e0a72ec018f3",
+        "bytes": 3263
+      },
+      {
+        "path": "mapreduce-worker.cc",
+        "gitBlob": "f30f1cca4c7a37e450adacd8f0f7a5685f52b016",
+        "sha256": "5e5ee94608199c292aa0df9606b33b3342593e30a130fb9f10b36d6fec024d74",
+        "bytes": 1993
+      },
+      {
+        "path": "mapreduce-worker.h",
+        "gitBlob": "39285497ceb112fadede8937563eb371be686441",
+        "sha256": "dc832ac9c7d45566cb85732378218c6755192b55ca3a01bc8011c1c0aa1c3737",
+        "bytes": 3842
+      },
+      {
+        "path": "mr-env.cc",
+        "gitBlob": "8e8fa0a4bae141cac43c794635812c9c31e6d9bc",
+        "sha256": "140495f053ee0a9ef147f6808f85c5f96682450051b1fc60b3d11b750b964145",
+        "bytes": 1645
+      },
+      {
+        "path": "mr-env.h",
+        "gitBlob": "8b6a9da6271ea6d6be29e19bc7850db5cb4e61e3",
+        "sha256": "22235fc0b81ef15c0f5a6f97543700c4a89ee59096ed33033ecdb1a8cae28b0d",
+        "bytes": 1160
+      },
+      {
+        "path": "mr-hash.h",
+        "gitBlob": "aaf7d6780844e1aecead7ef59837379635bd6411",
+        "sha256": "f14386753e8a4526fae19986cf83acda5fd19407013da33e172b9a09175ffbca",
+        "bytes": 916
+      },
+      {
+        "path": "mr-messages.cc",
+        "gitBlob": "9061582f2266bfbc81f1d25cee8e81b105b0a5fb",
+        "sha256": "e136299986900ab172c2ed23d0ba4259e83838a7ee07849692cffa68d460a98c",
+        "bytes": 2774
+      },
+      {
+        "path": "mr-messages.h",
+        "gitBlob": "f9b15567578af62e0c8666e1dd6a9bae0196437c",
+        "sha256": "c40edb14de7775dbc8fc44e9fa97a84dd72852091b45dbb9d57f0e6a9d388731",
+        "bytes": 3696
+      },
+      {
+        "path": "mr-names.cc",
+        "gitBlob": "9e817f08de158f284e254729162c9f7b2a43d7d7",
+        "sha256": "35b3a5414a1ed2bea513b8c942241c695bec524b291e40d825ca07a7db9b5921",
+        "bytes": 738
+      },
+      {
+        "path": "mr-names.h",
+        "gitBlob": "73560473886f2b244f31021d9cc084636d90ee90",
+        "sha256": "0db7fc21186efe7a1bff17ea9c65ef962caaac80b60be05d3ce19f9598786fbf",
+        "bytes": 1688
+      },
+      {
+        "path": "mr-nodes.cc",
+        "gitBlob": "ca5c8a554774d06ea14dd350e93f4bf6ac4af1d0",
+        "sha256": "7058aacf5af3b7f9fa9944285152816ae04c20e6c29c83f162a7e5e38e6337b0",
+        "bytes": 1857
+      },
+      {
+        "path": "mr-nodes.h",
+        "gitBlob": "be173017c71384caae69bffb5f2004e20a952406",
+        "sha256": "0cba17f2b2a701178b2989e9cb300aa4001b894c80931f693bf7f8471b576026",
+        "bytes": 483
+      },
+      {
+        "path": "mr-random.cc",
+        "gitBlob": "966475f5f682d15fa92e1aa5f6a22c5c8c5af44a",
+        "sha256": "d9ee1fe28590ed6f6ac96d9370c5179a8a7fe14267753f8e354f2754ab71a131",
+        "bytes": 613
+      },
+      {
+        "path": "mr-random.h",
+        "gitBlob": "b86e119b72c48b65829b90e6ad621f20fa058fed",
+        "sha256": "4685f5aae428d4ccb4b842a84658fe92b72b0cccdf1a6e58de3405f7b3f8347c",
+        "bytes": 1125
+      },
+      {
+        "path": "mr-utils.cc",
+        "gitBlob": "67b49e943dd9dfcf64e0b08f5ad8ed42bba47c80",
+        "sha256": "0a2357d55cd09d0c868eef5b98622fec6e8991d8071b796d4113a4ca81566198",
+        "bytes": 3099
+      },
+      {
+        "path": "mr-utils.h",
+        "gitBlob": "18003f01065590a2539e5ec997104ed16f07f1e4",
+        "sha256": "89d3b4ca230343c301c80a46471b6280fc7985aea14bfc9401c79dd7d80804a3",
+        "bytes": 1716
+      },
+      {
+        "path": "mr.cc",
+        "gitBlob": "00ccb89c6e9a9a693f743b6a83c1f4e25ad96763",
+        "sha256": "994d253f21d22b9e72a08f88267e130e639f10697ddd1b08f0c640647d88d125",
+        "bytes": 961
+      },
+      {
+        "path": "mrm.cc",
+        "gitBlob": "46437d4114ff163ade93e8ba2562fb866271c6c4",
+        "sha256": "2a12b2d6eb8a5ed963ed5a5dd5b2d80c5631c05ab0effdbc290abfacb349765e",
+        "bytes": 745
+      },
+      {
+        "path": "mrr.cc",
+        "gitBlob": "bfad02f9ca3e5bc58b0c2b9c585acfdf9a08d020",
+        "sha256": "cf8f8d04ec1ea8579c3e476ef80c51ea7a450452231402c4d9584373126b7da8",
+        "bytes": 700
+      },
+      {
+        "path": "odyssey-full.cfg",
+        "gitBlob": "b8139b9ed60a7a5f7bea709422ce685cc4ec6557",
+        "sha256": "bc0910d92d3e4219414853189aefba10846f3b8680a5699529eb93f7141d7b59",
+        "bytes": 200
+      },
+      {
+        "path": "odyssey-partial.cfg",
+        "gitBlob": "980148b9bc73458c6c83d052dccc6561c25708f3",
+        "sha256": "1306c7c5369223437e2c6ffef4990263a466c20a8da80d7b1e546804b090de85",
+        "bytes": 203
+      },
+      {
+        "path": "server-socket.cc",
+        "gitBlob": "adc51e8195029c65b815545d25b8e0d35e34ce1d",
+        "sha256": "a339603a1708ed53dd76c33209081191d83df828877c50a581f0d3f161a5a445",
+        "bytes": 1335
+      },
+      {
+        "path": "server-socket.h",
+        "gitBlob": "135835dd554adaeff39b7b190945cb3d20ea7049",
+        "sha256": "9c252e6dcb1503db7ad5a8bfde421c432e1b40daa1d4ca538c699cb54deeb6be",
+        "bytes": 1191
+      },
+      {
+        "path": "slink/SANITY.ini",
+        "gitBlob": "b7d9e12f3ccff64d3e7fdb197250e6d6c6a70c71",
+        "sha256": "5adf4b4c75ebebdeb8ed11a7ff07c8c599d56fbd9fc43fc7182974de5192fe31",
+        "bytes": 1087
+      },
+      {
+        "path": "slink/mr_soln",
+        "gitBlob": "0313c757c08175eab3504c77a72f64e7f53126b9",
+        "sha256": "2c30e64e6474c0247dfb478e6311eba117a45543abac4f886a0cff80b63c526f",
+        "bytes": 245184
+      },
+      {
+        "path": "slink/mrm_soln",
+        "gitBlob": "cc5cab2b790ba63b0e0c5b6b6abb4fbb475b563e",
+        "sha256": "363940aa53b07d4e392804c46dab69b4d9f5ecf77fc8b76ab8bab3bcc63668fb",
+        "bytes": 68560
+      },
+      {
+        "path": "slink/mrr_soln",
+        "gitBlob": "bd2daf128e772049f79150bd0ea7f0b20d9ed000",
+        "sha256": "dea536cdeb2fce5bdd484e25cc117a1b15e40b8b64db497e874f36cc9cadbc78",
+        "bytes": 60296
+      },
+      {
+        "path": "slink/odyssey-full.cfg",
+        "gitBlob": "6bb2e0dfce902a2909a67e8af7d70eeed87271f0",
+        "sha256": "5e70c093d214c77f7af2320f98e5e5176cdc616c0de0c4c29ae97ed841b7cefe",
+        "bytes": 203
+      },
+      {
+        "path": "slink/odyssey-full/00001.input",
+        "gitBlob": "b5182ba3ef17aae5fd0d17a8889e43d6cef4d9cb",
+        "sha256": "e2e57a2816a8f6db311fe14a24085c3567d36d19fa85a2e7b0f34ba120efee78",
+        "bytes": 59318
+      },
+      {
+        "path": "slink/odyssey-full/00002.input",
+        "gitBlob": "5d925bb63d09be0b8986f3fa08b45b786e80f7c5",
+        "sha256": "243c3b86c42db4831b1f35231f9f2b7083511bddcd935931d8e191ddc88c6853",
+        "bytes": 43041
+      },
+      {
+        "path": "slink/odyssey-full/00003.input",
+        "gitBlob": "8f2af68fa3aeb5af6b0b6a48d9014dddd1a5a55b",
+        "sha256": "f2557a2708422f53df2b12c886d25da7e94c3e64e03af66875d82e18588f8418",
+        "bytes": 42209
+      },
+      {
+        "path": "slink/odyssey-full/00004.input",
+        "gitBlob": "255114510a5b70f0258be4c97e3729baf5d69aa0",
+        "sha256": "5ef61e39c95145e0ea2f1f6f83bf0e857b1ca9d764a33b8d9fc87e5f58b75c52",
+        "bytes": 41955
+      },
+      {
+        "path": "slink/odyssey-full/00005.input",
+        "gitBlob": "561e530e664509acd5afe08630b84b04ee2f55c1",
+        "sha256": "66537054787fff3283159b8c5f5123e8c2fe748562326c11d8065b8fff0556b8",
+        "bytes": 42121
+      },
+      {
+        "path": "slink/odyssey-full/00006.input",
+        "gitBlob": "4c6e260a11c302bd1daa2c1044838565853cd5f4",
+        "sha256": "362a42f8dfb134ba402ee4049682cd7159427fb878f67eab73826e00fe109a6e",
+        "bytes": 41714
+      },
+      {
+        "path": "slink/odyssey-full/00007.input",
+        "gitBlob": "f8d38646be173c0dc0068742a80b33344ed82e53",
+        "sha256": "231c95b37dfcdf26eb0b20791b7efd5b0b3c24b007e001afbc35bcd55b2bd30a",
+        "bytes": 42727
+      },
+      {
+        "path": "slink/odyssey-full/00008.input",
+        "gitBlob": "c56435e081abdd51202df8fe3e9660c571a4eaf9",
+        "sha256": "5a05234917003661a9b03cc6cabe3e11af7f59b496951f2834a348a55b63dae7",
+        "bytes": 41964
+      },
+      {
+        "path": "slink/odyssey-full/00009.input",
+        "gitBlob": "e0bc34e268a6363b57ce7972f9188f79269627c4",
+        "sha256": "317fa564e63ebe18b4a24a96fe12f422f92914a1eed723c516d57c290f8a2730",
+        "bytes": 41591
+      },
+      {
+        "path": "slink/odyssey-full/00010.input",
+        "gitBlob": "fef7b4a9e9741e926b5aa90970576ce68051cda2",
+        "sha256": "b45744f82955209edac9173aef55b5394db1deb56086cc0f11273f4961f1c4cf",
+        "bytes": 41856
+      },
+      {
+        "path": "slink/odyssey-full/00011.input",
+        "gitBlob": "30b19226f7c161843c583fd926b2468246b38106",
+        "sha256": "5faa020627429ddda7bfedb2fb7acf06dd21e10eeb82dfddedb9db53b7753e29",
+        "bytes": 42157
+      },
+      {
+        "path": "slink/odyssey-full/00012.input",
+        "gitBlob": "4000ac1a0db17c56f483e80f98b77b5808cb108a",
+        "sha256": "c189182b29724c7730e8fd081b08bc94ca4b3e2b215fa21f7be0407d47f6b155",
+        "bytes": 41080
+      },
+      {
+        "path": "slink/odyssey-partial.cfg",
+        "gitBlob": "4efd6543e6f5331507186508785e47a9fc5c5553",
+        "sha256": "ada6d3cd2452d1a907f020223a9f13db6fdfa6ff5c46a75cac935aae2ab01fed",
+        "bytes": 206
+      },
+      {
+        "path": "slink/odyssey-partial/00001.input",
+        "gitBlob": "b5182ba3ef17aae5fd0d17a8889e43d6cef4d9cb",
+        "sha256": "e2e57a2816a8f6db311fe14a24085c3567d36d19fa85a2e7b0f34ba120efee78",
+        "bytes": 59318
+      },
+      {
+        "path": "slink/odyssey-partial/00002.input",
+        "gitBlob": "5d925bb63d09be0b8986f3fa08b45b786e80f7c5",
+        "sha256": "243c3b86c42db4831b1f35231f9f2b7083511bddcd935931d8e191ddc88c6853",
+        "bytes": 43041
+      },
+      {
+        "path": "slink/odyssey-partial/00003.input",
+        "gitBlob": "8f2af68fa3aeb5af6b0b6a48d9014dddd1a5a55b",
+        "sha256": "f2557a2708422f53df2b12c886d25da7e94c3e64e03af66875d82e18588f8418",
+        "bytes": 42209
+      },
+      {
+        "path": "thread-pool.h",
+        "gitBlob": "0ff59a2ddda7f0c5c58bc5f7690c68f235a6dc34",
+        "sha256": "8cb1059e25707e4e195ea77dea726925a91fc2836ba7d2f7e4647d92628c7f4a",
+        "bytes": 1245
+      },
+      {
+        "path": "word-count-mapper.cc",
+        "gitBlob": "57a4d56f0146a57f4a22bc3ffda2e116b41e3a02",
+        "sha256": "b5c5b52116ec32cd235ebd87b7c43f6de62d54a5f8f617f0080be27db807d87c",
+        "bytes": 1998
+      },
+      {
+        "path": "word-count-reducer.cc",
+        "gitBlob": "35f45074154b90a68df51b8f9bdcaad684a143cb",
+        "sha256": "880b641bf489ca5a5baa713e5b2fa71027503fd3da0e1ddee30c2ca023b9942a",
+        "bytes": 2198
+      }
+    ]
+  },
+  "copiedPaths": [
+    "Makefile",
+    "client-socket.cc",
+    "client-socket.h",
+    "mapreduce-mapper.cc",
+    "mapreduce-mapper.h",
+    "mapreduce-reducer.cc",
+    "mapreduce-reducer.h",
+    "mapreduce-server-exception.h",
+    "mapreduce-server.cc",
+    "mapreduce-server.cc.patch",
+    "mapreduce-server.h",
+    "mapreduce-worker.cc",
+    "mapreduce-worker.h",
+    "mr-env.cc",
+    "mr-env.h",
+    "mr-hash.h",
+    "mr-messages.cc",
+    "mr-messages.h",
+    "mr-names.cc",
+    "mr-names.h",
+    "mr-nodes.cc",
+    "mr-nodes.h",
+    "mr-random.cc",
+    "mr-random.h",
+    "mr-utils.cc",
+    "mr-utils.h",
+    "mr.cc",
+    "mrm.cc",
+    "mrr.cc",
+    "odyssey-full.cfg",
+    "odyssey-partial.cfg",
+    "server-socket.cc",
+    "server-socket.h",
+    "slink/SANITY.ini",
+    "slink/mr_soln",
+    "slink/mrm_soln",
+    "slink/mrr_soln",
+    "slink/odyssey-full.cfg",
+    "slink/odyssey-full/00001.input",
+    "slink/odyssey-full/00002.input",
+    "slink/odyssey-full/00003.input",
+    "slink/odyssey-full/00004.input",
+    "slink/odyssey-full/00005.input",
+    "slink/odyssey-full/00006.input",
+    "slink/odyssey-full/00007.input",
+    "slink/odyssey-full/00008.input",
+    "slink/odyssey-full/00009.input",
+    "slink/odyssey-full/00010.input",
+    "slink/odyssey-full/00011.input",
+    "slink/odyssey-full/00012.input",
+    "slink/odyssey-partial.cfg",
+    "slink/odyssey-partial/00001.input",
+    "slink/odyssey-partial/00002.input",
+    "slink/odyssey-partial/00003.input",
+    "thread-pool.h",
+    "word-count-mapper.cc",
+    "word-count-reducer.cc"
+  ],
+  "excluded": [
+    "group-by-key.py: Python2 resource retained in ai_agent_scripts snapshot; remote conversion pending"
+  ],
+  "status": "recovered community snapshot, not independently implemented or accepted"
+}

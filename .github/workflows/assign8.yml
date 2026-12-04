@@ -1,0 +1,38 @@
+name: CS110 Assignment 8 Framework Recovery
+on:
+  push:
+    branches: [edidada/cs110-labs]
+  workflow_dispatch:
+jobs:
+  recover-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libsocket++-dev
+      - name: Inspect reference binaries and build recovered sources
+        working-directory: assign8
+        run: |
+          set -euo pipefail
+          mkdir ../assign8-results
+          for program in slink/mr_soln slink/mrm_soln slink/mrr_soln; do
+            file "$program" >> ../assign8-results/reference-elf.txt
+            readelf -d "$program" >> ../assign8-results/reference-elf.txt
+          done
+          # Recovered pimpl header requires unavailable course library. Use our
+          # existing concrete ThreadPool and preserve the source header artifact.
+          cp thread-pool.h ../assign8-results/original-thread-pool.h
+          printf '#include "../assign6/thread-pool.h"\n' > thread-pool.h
+          common='client-socket.cc mr-messages.cc mr-env.cc mr-names.cc'
+          includes='-I../extra/include'
+          helpers='../extra/src/threads/ostreamlock.cc'
+          find ../extra/src -type f > ../assign8-results/helper-files.txt
+          g++ -std=c++11 -g -Wall $includes mr.cc mapreduce-server.cc server-socket.cc mr-nodes.cc mr-utils.cc $common $helpers ../assign6/thread-pool.cc -lsocket++ -pthread -o mr > ../assign8-results/build.log 2>&1
+          g++ -std=c++11 -g -Wall $includes mrm.cc mapreduce-worker.cc mapreduce-mapper.cc $common $helpers -lsocket++ -pthread -o mrm >> ../assign8-results/build.log 2>&1
+          g++ -std=c++11 -g -Wall $includes mrr.cc mapreduce-worker.cc mapreduce-reducer.cc $common $helpers -lsocket++ -pthread -o mrr >> ../assign8-results/build.log 2>&1
+          sha256sum mr mrm mrr > ../assign8-results/binaries.sha256
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cs110-assign8-recovery-evidence
+          path: assign8-results/
