@@ -7,6 +7,8 @@
 #pragma once
 #include <mutex>
 #include <condition_variable>
+#include <cstddef>
+#include <cstdint>
 
 class EventBarrier {
  public:
@@ -48,7 +50,12 @@ class EventBarrier {
   void past();
 
  private:
-  // add your own data members right here.
+  std::mutex stateLock;
+  std::mutex producerLock;
+  std::condition_variable changed;
+  std::size_t participants = 0;
+  std::uint64_t generation = 0;
+  bool open = false;
   
   // in place to prevent EventBarrier objects from being passed by value
   EventBarrier(const EventBarrier& orig) = delete;
