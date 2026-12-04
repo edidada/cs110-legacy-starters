@@ -51,13 +51,21 @@ void HTTPPayload::ingestChunkedPayload(istream& instream) {
     appendData(chunkSizeStr + "\r\n");
     chunkSizeStr = "0x" + chunkSizeStr;
     int chunkSize = strtol(chunkSizeStr.c_str(), NULL, 16);
-    if (chunkSize == 0) break;
+    if (chunkSize == 0) {
+      // Preserve trailers and consume the final blank line as part of this body.
+      string trailer;
+      do {
+        getline(instream, trailer);
+        trailer = rtrim(trailer);
+        appendData(trailer + "\r\n");
+      } while (!trailer.empty() && instream);
+      return;
+    }
     vector<char> content(chunkSize + 2);
     instream.read(&*content.begin(), chunkSize + 2);
     appendData(content);
   }
 
-  appendData("\r\n");
 }
 
 void HTTPPayload::ingestCompletePayload(istream& instream, size_t contentLength) {
