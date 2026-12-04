@@ -17,6 +17,32 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y libreadline-dev libfl-dev python3-pexpect
           make stsh INCLUDES=-I../extra/include LDFLAGS='-lreadline -lfl' > ../assign4-results/build.log 2>&1
+      - name: Original supplied driver and eleven trace scripts
+        working-directory: assign4
+        run: |
+          set -euo pipefail
+          make -B spin conduit LDFLAGS='-lreadline -lfl' >> ../assign4-results/build.log 2>&1
+          chmod +x stsh-driver
+          /usr/bin/python3 - <<'PY'
+          import json, pathlib, subprocess
+          traces=sorted(pathlib.Path('slink/scripts').rglob('*.txt'))
+          assert len(traces)==11, traces
+          results=[]
+          for trace in traces:
+              p=subprocess.run(['./stsh-driver','-t',str(trace),'-s','./stsh','-a','--suppress-prompt --no-history'],capture_output=True,text=True,timeout=45)
+              pathlib.Path('../assign4-results/original-'+trace.stem+'.stdout').write_text(p.stdout)
+              pathlib.Path('../assign4-results/original-'+trace.stem+'.stderr').write_text(p.stderr)
+              assert p.returncode==0, (trace,p)
+              if trace.stem=='fg-echo': assert 'hello happy CS110 students!' in p.stdout
+              if trace.stem=='simple-pipeline-1': assert 'aaabbbcccdddeeefffggghhhiiijjj' in p.stdout
+              if trace.stem=='simple-redirection-1':
+                  assert pathlib.Path('/usr/include/stdint.h').read_text() in p.stdout
+              if trace.stem=='simple-redirection-2':
+                  expected=''.join(c if c=='\n' else c*4 for c in pathlib.Path('/usr/include/stdint.h').read_text())
+                  assert expected in p.stdout
+              results.append({'trace':str(trace),'exit':p.returncode})
+          json.dump(results,open('../assign4-results/original-traces.json','w'),indent=2)
+          PY
       - name: Nonterminal pipelines, redirection and user errors
         working-directory: assign4
         run: |
