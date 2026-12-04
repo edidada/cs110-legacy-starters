@@ -31,13 +31,14 @@ jobs:
           lock=threading.Lock()
           state={}
           port=0
+          single_server=False
           def url(host,path): return 'http://127.0.0.'+str(host)+':'+str(port)+path
           def rss(items):
               return '<rss><channel>'+''.join('<item><title>'+escape(title)+'</title><link>'+escape(link)+'</link></item>' for title,link in items)+'</channel></rss>'
           def body(path):
               if path.startswith('/feed/') and path!='/feed/bad':
                   feed=int(path.rsplit('/',1)[1])
-                  items=[('Doc'+str(i),url(i%3+1,'/article/doc-'+str(i))) for i in range(feed*15,(feed+1)*15)]
+                  items=[('Doc'+str(i),url(1 if single_server else i%3+1,'/article/doc-'+str(i))) for i in range(feed*15,(feed+1)*15)]
                   items += [('Grouped',url(1,'/article/g-'+suffix)) for suffix in ['a','b','c']]
                   items += [('Grouped',url(2,'/article/g-d')),('Doc0',url(1,'/article/doc-0')),('Failure',url(1,'/article/fail'))]*2
                   return 200,rss(items),'application/xml'
@@ -58,19 +59,22 @@ jobs:
                           state['servers'][host]+=1
                           state['serverPeaks'][host]=max(state['serverPeaks'][host],state['servers'][host])
                   try:
-                      time.sleep(.12 if kind=='feed' else (.25 if self.path=='/article/g-a' else .06))
+                      time.sleep(.12 if kind=='feed' else (.25 if self.path=='/article/g-a' else .2))
                       code,text,content=body(self.path); data=text.encode()
                       self.send_response(code); self.send_header('Content-Type',content); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data)
                   finally:
                       with lock:
                           state['active'][kind]-=1
                           if kind=='article': state['servers'][host]-=1
-          server=http.server.ThreadingHTTPServer(('0.0.0.0',0),Handler)
+          class CorpusServer(http.server.ThreadingHTTPServer):
+              request_queue_size=128
+          server=CorpusServer(('0.0.0.0',0),Handler)
           port=server.server_address[1]
           threading.Thread(target=server.serve_forever,daemon=True).start()
           pathlib.Path('fixture-feed.xml').write_text(rss([('Feed'+str(i),url(1,'/feed/'+str(i))) for i in range(8)]+[('Bad feed',url(1,'/feed/bad')),('Duplicate',url(1,'/feed/0'))]))
           rounds=[]
           for iteration in range(3):
+              single_server=iteration==2
               with lock:
                   state.clear(); state.update(requests=collections.Counter(),active=collections.Counter(),peaks=collections.Counter(),servers=collections.Counter(),serverPeaks=collections.Counter())
               p=subprocess.Popen(['./aggregate','--url','fixture-feed.xml'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
@@ -98,9 +102,13 @@ jobs:
               assert len(counts)==134 and set(counts.values())=={1},counts
               assert 1<peaks['feed']<=5 and 1<peaks['article']<=18,peaks
               assert all(1<v<=8 for v in server_peaks.values()),server_peaks
+              if single_server:
+                  assert max(server_peaks.values())==8,server_peaks
+              else:
+                  assert peaks['article']==18,peaks
               assert maximum[0]<=24,maximum
               assert 'RSS feed' in stderr and '/article/fail' in stderr,stderr
-              rounds.append({'round':iteration,'uniqueRequests':len(counts),'requests':counts,'connectionPeaks':peaks,'perServerPeaks':server_peaks,'sampledMaxThreads':maximum[0],'status':'passed'})
+              rounds.append({'round':iteration,'singleServerLoad':single_server,'uniqueRequests':len(counts),'requests':counts,'connectionPeaks':peaks,'perServerPeaks':server_peaks,'sampledMaxThreads':maximum[0],'status':'passed'})
           server.shutdown(); server.server_close()
           json.dump(rounds,open('../assign5-results/http-index-concurrency.json','w'),indent=2)
           PY
