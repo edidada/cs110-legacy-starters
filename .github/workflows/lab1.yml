@@ -25,9 +25,15 @@ jobs:
           Path('../lab1-results/leak-control.cc').write_text('#include <fcntl.h>\n#include <unistd.h>\n'+original+'\n')
           PY
           g++ -std=c++11 -g ../lab1-results/leak-control.cc -o ../lab1-results/leak-control
-          valgrind --track-fds=all --leak-check=full --error-exitcode=99 --log-file=../lab1-results/clean.log ../lab1-results/nonsense
-          valgrind --track-fds=all --leak-check=full --log-file=../lab1-results/leak-control.log ../lab1-results/leak-control
-          strace -o ../lab1-results/strace.log -e trace=openat,dup,dup2,close ../lab1-results/nonsense
+          python3 - <<'PY'
+          import subprocess
+          # The exercise assumes only 0/1/2 initially. Remove inherited runner
+          # descriptors before exec, rather than hiding them in the audit.
+          for name in ['nonsense','leak-control']:
+              log='clean' if name=='nonsense' else name
+              subprocess.run(['valgrind','--track-fds=all','--leak-check=full','--error-exitcode=99','--log-file=../lab1-results/'+log+'.log','../lab1-results/'+name],close_fds=True,check=True)
+          subprocess.run(['strace','-o','../lab1-results/strace.log','-e','trace=openat,dup,dup2,close','../lab1-results/nonsense'],close_fds=True,check=True)
+          PY
           python3 - <<'PY'
           from pathlib import Path
           import json,re
