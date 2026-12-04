@@ -44,8 +44,9 @@ jobs:
           grep -l 'Invalid write' ../lab2-results/buggy-*.log
           printf '4 6 8' | strace -f -o ../lab2-results/strace.log -e trace=process ./exargs factor > ../lab2-results/traced-factor.txt
           printf '1 2 3 4' > ../lab2-results/input.txt
-          gdb -batch -ex 'set follow-fork-mode child' -ex 'break buggy-exargs.cc:48' -ex 'run < ../lab2-results/input.txt' -ex 'print exargsv' -ex 'bt' --args ./buggy-exargs factor > ../lab2-results/gdb.log 2>&1
-          grep -E '\$1 = .*0x0' ../lab2-results/gdb.log
+          gdb -batch -ex 'set follow-fork-mode child' -ex 'break buggy-exargs.cc:48' -ex 'run factor < ../lab2-results/input.txt' -ex 'print argc' -ex 'print exargsv' -ex 'bt' --args ./buggy-exargs factor > ../lab2-results/gdb.log 2>&1
+          grep -E 'argc=2' ../lab2-results/gdb.log
+          grep -E '\$2 = .*0x0' ../lab2-results/gdb.log
           sha256sum exargs.cc buggy-exargs.cc > ../lab2-results/source.sha256
       - uses: actions/upload-artifact@v4
         if: always()
