@@ -6,7 +6,7 @@
 
 #include "trace-options.h"
 #include <string>
-#include "string-utils.h"
+#include "../extra/include/string-utils.h"
 using namespace std;
 
 static const string kSimpleFlag = "--simple";

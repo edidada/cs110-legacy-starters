@@ -10,10 +10,11 @@
 #include <fstream>
 #include <regex>
 #include <cassert>
+#include <cstdlib>
 #include <ext/stdio_filebuf.h>
 #include <sys/wait.h>
 #include "subprocess.h"
-#include "string-utils.h"
+#include "../extra/include/string-utils.h"
 #include "trace-exception.h"
 
 using namespace std;
@@ -229,7 +230,7 @@ static string ingestEntireMacro(ifstream& infile, const string& firstLine) {
  */
 static void processSystemCallSignature(const string& macro, map<string, systemCallSignature>& systemCallSignatures, const map<string, int>& systemCallNames) {
   pair<string, int> p = processNameAndArgumentCount(macro, systemCallSignatures);
-  const string& name = trim(p.first);
+  string name = p.first; trim(name);
   int numArguments = p.second;
   if (systemCallNames.find(name) == systemCallNames.cend() ||
       systemCallSignatures.find(name) != systemCallSignatures.cend()) return; // either don't know the system call or we've already processed it
@@ -351,7 +352,7 @@ static void processAllKernelSourceFiles(const subprocess_t& sp, map<string, syst
  * kKernelSourceFileFinderCommand defines the argument vector that should be invoked in a subprocess that knows how to
  * list all of the source file names, one per line, so that each can be opened and searched for SYSCALL_DEFINE macros.
  */
-static const string kKernelSourceCodeDirectory = "/usr/src/linux-source-3.13.0/linux-source-3.13.0";
+static const string kKernelSourceCodeDirectory = getenv("CS110_KERNEL_SOURCE") ? getenv("CS110_KERNEL_SOURCE") : "/usr/src/linux-source-3.13.0/linux-source-3.13.0";
 static const char *const kKernelSourceFileFinderCommand[] = {"find", kKernelSourceCodeDirectory.c_str(), "-name", "*.c", "-print", NULL};
 static void collectSystemCallSignatures(map<string, systemCallSignature>& systemCallSignatures, const map<string, int>& systemCallNames, bool rebuild) {
   if (!rebuild && loadSignaturesFromCache(systemCallSignatures)) return;

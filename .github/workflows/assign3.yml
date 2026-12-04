@@ -109,6 +109,50 @@ jobs:
               runs.append({'case': label, 'results': len(lines), 'workers': workers})
           json.dump(runs, open('../assign3-results/farm.json', 'w'), indent=2)
           PY
+      - name: Build trace and check original examples in simple mode
+        working-directory: assign3
+        run: |
+          set -euo pipefail
+          g++ -std=c++11 -Wall -Wextra trace.cc trace-options.cc trace-error-constants.cc trace-system-calls.cc subprocess.cc -o trace >> ../assign3-results/build.log 2>&1
+          for n in 1 2 3 4 5; do
+            g++ -std=c++11 simple-test$n.cc -o simple-test$n >> ../assign3-results/build.log 2>&1
+          done
+          python3 - <<'PY'
+          import subprocess
+          for n in range(1, 6):
+              p = subprocess.run(['./trace', '--simple', './simple-test'+str(n)], capture_output=True, text=True, timeout=20)
+              open('../assign3-results/trace-simple-'+str(n)+'.txt', 'w').write(p.stdout+p.stderr)
+              expected = 18 if n == 3 else 0
+              assert p.returncode == expected, p
+              assert 'syscall(59) = 0' in p.stdout, p.stdout
+              assert 'syscall(231) = <no return>' in p.stdout, p.stdout
+              assert 'Program exited normally with status '+str(expected) in p.stdout
+              if n == 5:
+                  assert p.stdout.count(' = -9\n') >= 3
+          PY
+      - name: Rebuild full signatures from historical Linux source and trace
+        working-directory: assign3
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 https://cdn.kernel.org/pub/linux/kernel/v3.x/linux-3.13.tar.xz -o ../assign3-results/linux-3.13.tar.xz
+          tar -xJf ../assign3-results/linux-3.13.tar.xz -C "$RUNNER_TEMP"
+          rm ../assign3-results/linux-3.13.tar.xz
+          export CS110_KERNEL_SOURCE="$RUNNER_TEMP/linux-3.13"
+          timeout 180 ./trace --rebuild ./simple-test5 > ../assign3-results/trace-full-5.txt
+          cp .trace_signatures.txt ../assign3-results/trace-signatures.txt
+          python3 - <<'PY'
+          import subprocess
+          text = open('../assign3-results/trace-full-5.txt').read()
+          assert 'execve("./simple-test5", ' in text, text
+          assert 'close(1000) = -1 EBADF (Bad file descriptor)' in text, text
+          assert 'exit_group(0) = <no return>' in text, text
+          assert text.count('EBADF (Bad file descriptor)') >= 3
+          p = subprocess.run(['./trace', './simple-test3'], capture_output=True, text=True, timeout=20)
+          open('../assign3-results/trace-full-3.txt', 'w').write(p.stdout+p.stderr)
+          assert p.returncode == 18, p
+          assert 'Extracting system call' not in p.stdout
+          assert 'Program exited normally with status 18' in p.stdout
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
