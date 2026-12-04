@@ -20,6 +20,7 @@
 #include <vector>
 #include <algorithm>
 #include <cstring>
+#include <cerrno>
 #include "unistd.h"
 #include <sys/wait.h>
 using namespace std;
@@ -40,21 +41,24 @@ static void pullAllTokens(istream& in, vector<string>& tokens) {
 }
 
 int main(int argc, char *argv[]) {
+  if (argc < 2) return 1;
   vector<string> tokens;
   pullAllTokens(cin, tokens);
+  vector<char *> exargsv;
+  for (int i = 1; i < argc; ++i) exargsv.push_back(argv[i]);
+  for (const string& token: tokens)
+    exargsv.push_back(const_cast<char *>(token.c_str()));
+  exargsv.push_back(nullptr);
   pid_t pid = fork();
+  if (pid < 0) return 1;
   if (pid == 0) {
-    char *exargsv[argc + tokens.size()];
-    memcpy(exargsv, argv + 1, (argc - 1) * sizeof(char *));
-    transform(tokens.cbegin(), tokens.cend(), exargsv + argc - 1, 
-              [](const string& str) { return const_cast<char *>(str.c_str()); });
-    exargsv[argc + tokens.size() - 1] = NULL;
-    execvp(exargsv[0], exargsv);
+    execvp(exargsv[0], exargsv.data());
     cerr << exargsv[0] << ": command not found" << endl;
-    exit(0);
+    _exit(127);
   }
   
   int status;
-  waitpid(pid, &status, 0);
-  return status == 0 ? 0 : 1; // trivia: if all of status is 0, then child exited normally with code 0
+  pid_t waited;
+  do { waited = waitpid(pid, &status, 0); } while (waited < 0 && errno == EINTR);
+  return waited == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : 1;
 }

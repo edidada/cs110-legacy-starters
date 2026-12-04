@@ -1,0 +1,54 @@
+name: CS110 Lab 2 exargs and debugging
+on:
+  push:
+    branches: [edidada/cs110-labs]
+  workflow_dispatch:
+jobs:
+  exargs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y valgrind strace gdb
+      - name: Build and independently verify
+        working-directory: lab2
+        run: |
+          set -euo pipefail
+          mkdir ../lab2-results
+          g++ -std=c++11 -g -Wall -Wextra exargs.cc -o exargs
+          g++ -std=gnu++11 -g -O0 buggy-exargs.cc -o buggy-exargs
+          python3 - <<'PY'
+          import subprocess,json
+          from pathlib import Path
+          out=Path('../lab2-results');checks=0
+          def run(args,data=b''):
+              return subprocess.run(['./exargs']+args,input=data,capture_output=True,timeout=10)
+          for initial,data,expected in [([],b'720', ['720']),(['9','16'],b'2047 1000\n870037764750',['9','16','2047','1000','870037764750']),([],b'',[]),(['fixed'],b'one\ntwo three',['fixed','one','two','three']),([],b'one  two',['one','','two']),([],b'a\tb',['a\tb'])]:
+              r=run(['python3','-c','import sys,json; print(json.dumps(sys.argv[1:]))']+initial,data)
+              assert r.returncode==0 and json.loads(r.stdout)==expected,(r,expected)
+              checks+=1
+          for args,code in [(['/bin/true'],0),(['/bin/false'],1),(['python3','-c','import sys;sys.exit(37)'],1),(['python3','-c','import os,signal;os.kill(os.getpid(),signal.SIGTERM)'],1),(['cs110-command-does-not-exist'],1),([],1)]:
+              assert run(args).returncode==code
+              checks+=1
+          r=run(['factor','9','16'],b'2047 1000\n870037764750')
+          expected=subprocess.check_output(['factor','9','16','2047','1000','870037764750'])
+          assert r.returncode==0 and r.stdout==expected
+          (out/'checks.json').write_text(json.dumps({'status':'passed','checks':checks+1,'factorOutput':r.stdout.decode()},indent=2))
+          PY
+          printf '1 2 3 4' | valgrind --leak-check=full --errors-for-leak-kinds=definite,indirect --error-exitcode=99 --log-file=../lab2-results/memcheck-%p.log ./exargs factor > ../lab2-results/factor.txt
+          set +e
+          printf '1 2 3 4' | valgrind --log-file=../lab2-results/buggy-%p.log ./buggy-exargs factor
+          buggy_status=$?
+          set -e
+          test "$buggy_status" = 1
+          grep -l 'Invalid write' ../lab2-results/buggy-*.log
+          printf '4 6 8' | strace -f -o ../lab2-results/strace.log -e trace=process ./exargs factor > ../lab2-results/traced-factor.txt
+          printf '1 2 3 4' > ../lab2-results/input.txt
+          gdb -batch -ex 'set follow-fork-mode child' -ex 'break buggy-exargs.cc:48' -ex 'run < ../lab2-results/input.txt' -ex 'print exargsv' -ex 'bt' --args ./buggy-exargs factor > ../lab2-results/gdb.log 2>&1
+          grep -E '\$1 = .*0x0' ../lab2-results/gdb.log
+          sha256sum exargs.cc buggy-exargs.cc > ../lab2-results/source.sha256
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cs110-lab2-evidence
+          path: lab2-results/
