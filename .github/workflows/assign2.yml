@@ -1,0 +1,50 @@
+name: CS110 Assignment 2
+on:
+  push:
+    branches: [edidada/cs110-labs]
+  workflow_dispatch:
+jobs:
+  filesystem:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y build-essential libssl-dev valgrind
+      - name: Original Makefile
+        working-directory: assign2
+        run: |
+          set -o pipefail
+          mkdir ../results
+          make 2>&1 | tee ../results/build.log
+      - name: Original CLI against all three preserved gold files
+        working-directory: assign2
+        shell: python
+        run: |
+          import subprocess,json,hashlib
+          from pathlib import Path
+          records=[]
+          for image in ['basicDiskImage','depthFileDiskImage','dirFnameSizeDiskImage']:
+              disk=Path('slink/testdisks')/image
+              expected=(disk.with_suffix('.gold')).read_text().splitlines()
+              for flag,prefix in [('-qi','Inode '),('-qp','Path ')]:
+                  result=subprocess.run(['./diskimageaccess',flag,str(disk)],capture_output=True,text=True,timeout=60)
+                  stem=image+flag
+                  Path('../results/'+stem+'.stdout').write_text(result.stdout)
+                  Path('../results/'+stem+'.stderr').write_text(result.stderr)
+                  wanted=[line for line in expected if line.startswith(prefix)]
+                  assert result.returncode==0 and not result.stderr,(stem,result.stderr)
+                  assert result.stdout.splitlines()==wanted,stem
+                  records.append({'image':image,'flag':flag,'matchedLines':len(wanted),'sha256':hashlib.sha256(disk.read_bytes()).hexdigest(),'passed':True})
+          Path('../results/gold.json').write_text(json.dumps(records,indent=2))
+      - name: Valgrind original full inode and pathname traversal
+        working-directory: assign2
+        run: |
+          set -euo pipefail
+          for image in basicDiskImage depthFileDiskImage dirFnameSizeDiskImage; do
+            valgrind --error-exitcode=99 --leak-check=full --errors-for-leak-kinds=definite --log-file=../results/valgrind-$image.log ./diskimageaccess -qip slink/testdisks/$image > ../results/valgrind-$image.stdout
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: assign2-results
+          path: results/
