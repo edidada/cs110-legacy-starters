@@ -13,6 +13,9 @@
 #include <iomanip>             // for setw, setfill
 #include <cassert>             // for assert macro
 #include <thread>              // for thread
+#include <exception>
+#include <functional>
+#include <system_error>
 using namespace std;
 
 /**
@@ -55,14 +58,54 @@ static size_t partition(vector<int>& numbers, ssize_t start, ssize_t finish) {
   return lh;
 }
 
+static void conservativeQuicksort(vector<int>& numbers, ssize_t start, ssize_t finish) {
+  if (start >= finish) return;
+  ssize_t mid = partition(numbers, start, finish);
+  exception_ptr childFailure;
+  thread left([&numbers, start, mid, &childFailure] {
+    try { conservativeQuicksort(numbers, start, mid - 1); }
+    catch (...) { childFailure = current_exception(); }
+  });
+  try {
+    conservativeQuicksort(numbers, mid + 1, finish);
+  } catch (...) {
+    left.join();
+    throw;
+  }
+  left.join();
+  if (childFailure) rethrow_exception(childFailure);
+}
+
+static void aggressiveQuicksort(vector<int>& numbers, ssize_t start, ssize_t finish) {
+  if (start >= finish) return;
+  ssize_t mid = partition(numbers, start, finish);
+  exception_ptr leftFailure, rightFailure;
+  thread left([&numbers, start, mid, &leftFailure] {
+    try { aggressiveQuicksort(numbers, start, mid - 1); }
+    catch (...) { leftFailure = current_exception(); }
+  });
+  // Construction can fail after left has already started. Always join it.
+  try {
+    thread right([&numbers, mid, finish, &rightFailure] {
+      try { aggressiveQuicksort(numbers, mid + 1, finish); }
+      catch (...) { rightFailure = current_exception(); }
+    });
+    left.join();
+    right.join();
+  } catch (...) {
+    if (left.joinable()) left.join();
+    throw;
+  }
+  if (leftFailure) rethrow_exception(leftFailure);
+  if (rightFailure) rethrow_exception(rightFailure);
+}
+
 static void conservativeQuicksort(vector<int>& numbers) {
-  cerr << "conservativeQuicksort is not implemented yet." << endl;
-  exit(EXIT_FAILURE);
+  conservativeQuicksort(numbers, 0, static_cast<ssize_t>(numbers.size()) - 1);
 }
 
 static void aggressiveQuicksort(vector<int>& numbers) {
-  cerr << "aggressiveQuicksort is not implemented yet."<< endl;
-  exit(EXIT_FAILURE);
+  aggressiveQuicksort(numbers, 0, static_cast<ssize_t>(numbers.size()) - 1);
 }
 
 /**
@@ -85,7 +128,7 @@ static void quicksort(vector<int>& numbers, ssize_t start, ssize_t finish) {
  * above.
  */
 static void quicksort(vector<int>& numbers) {
-  quicksort(numbers, 0, numbers.size() - 1);
+  quicksort(numbers, 0, static_cast<ssize_t>(numbers.size()) - 1);
 }
 
 /**
@@ -126,7 +169,11 @@ int main(int argc, char *argv[]) {
   for (size_t trial = 1; trial <= 1000; trial++) {
     vector<int> numbers(kNumElements);
     populateSequence(numbers);
-    qsfn(numbers);
+    try { qsfn(numbers); }
+    catch (const system_error& e) {
+      cerr << "Unable to create sorting threads: " << e.what() << endl;
+      return EXIT_FAILURE;
+    }
     bool sorted = is_sorted(numbers.cbegin(), numbers.cend());
     cout << "\rTrial #" << setw(4) << setfill('0') << trial << ": " 
          << (sorted ? "\033[1;34mSUCCEEDED!\033[0m" : "\033[1;31mFAILED!   \033[0m") << flush;
