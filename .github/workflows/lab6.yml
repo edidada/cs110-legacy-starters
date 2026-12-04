@@ -1,0 +1,103 @@
+name: CS110 Lab 6 Script Server
+on:
+  push:
+    branches: [edidada/cs110-labs]
+  workflow_dispatch:
+jobs:
+  script-server:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile server and verify actual script requests
+        working-directory: lab6
+        run: |
+          set -euo pipefail
+          mkdir ../lab6-results
+          g++ -std=c++11 -g -Wall -Wextra script-server.cc ../assign6/thread-pool.cc -pthread -o ../lab6-results/server 2> ../lab6-results/build.log
+          cat > ../lab6-results/check.py <<'PY'
+          import concurrent.futures,hashlib,json,os,socket,subprocess,time
+          from pathlib import Path
+          out=Path('../lab6-results');Path('scripts/deep/down').mkdir(parents=True)
+          script='''import sys,json,os,time
+          headers=b''
+          while not headers.endswith(b'\\r\\n\\r\\n'):
+              byte=sys.stdin.buffer.read(1)
+              if not byte: break
+              headers+=byte
+          length=0
+          for line in headers.split(b'\\r\\n'):
+              if line.lower().startswith(b'content-length:'): length=int(line.split(b':',1)[1])
+          body=sys.stdin.buffer.read(length)
+          if 'slow' in sys.argv[2]: time.sleep(0.2)
+          fds=[]
+          for fd in range(3,256):
+              try: os.fstat(fd);fds.append(fd)
+              except OSError: pass
+          payload=json.dumps({'argv':sys.argv[1:],'headers':headers.hex(),'body':body.hex(),'fds':fds,'pid':os.getpid()}).encode()
+          sys.stdout.buffer.write(b'HTTP/1.0 200 OK\\r\\nContent-Length: '+str(len(payload)).encode()+b'\\r\\n\\r\\n'+payload)
+          '''
+          Path('scripts/echo.py').write_text(script)
+          Path('scripts/deep/down/echo.py').write_text(script)
+          p=subprocess.Popen(['../lab6-results/server','0','62'],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+          first=p.stdout.readline().strip();assert first.startswith('LISTEN '),first
+          port=int(first.split()[1]);proc=Path('/proc')/str(p.pid)
+          baseline=len(list((proc/'fd').iterdir()));tasks=len(list((proc/'task').iterdir()))
+          assert tasks==18,tasks # main, dispatcher, sixteen workers
+          children=lambda: [int(x) for task in (proc/'task').iterdir() for x in (task/'children').read_text().split()]
+          checks=0;scriptpids=set()
+          def request(path='/echo.py?one=11&two=50',method='GET',body=b'',split=False):
+              line=f'{method} {path} HTTP/1.0\r\n'.encode()
+              tail=b'X-Test: exact\r\nContent-Length: '+str(len(body)).encode()+b'\r\n\r\n'+body
+              with socket.create_connection(('127.0.0.1',port),timeout=15) as s:
+                  if split:
+                      for byte in line:s.sendall(bytes([byte]))
+                      s.sendall(tail)
+                  else:s.sendall(line+tail)
+                  data=b''
+                  while True:
+                      try:chunk=s.recv(65536)
+                      except ConnectionResetError:break
+                      if not chunk:break
+                      data+=chunk
+              return data,tail
+          for path,method,body,split in [('/echo.py?one=11&two=50','GET',b'',False),('/deep/down/echo.py?x=a%20b','POST',bytes(range(256))*1024,False),('/echo.py','GET',b'',True)]:
+              data,tail=request(path,method,body,split)
+              payload=json.loads(data.split(b'\r\n\r\n',1)[1]);scriptpids.add(payload['pid'])
+              assert payload['argv']==[method,path,'HTTP/1.0']
+              assert bytes.fromhex(payload['headers'])==tail[:-len(body)] if body else bytes.fromhex(payload['headers'])==tail
+              assert bytes.fromhex(payload['body'])==body and payload['fds']==[],payload
+              checks+=1
+          for path in ['/missing.py','/echo.txt','/../echo.py','/deep/../echo.py']:
+              assert request(path)[0]==b''
+              checks+=1
+          peak=0
+          with concurrent.futures.ThreadPoolExecutor(max_workers=32) as pool:
+              futures=[pool.submit(request,'/echo.py?slow='+str(i)) for i in range(32)]
+              while not all(f.done() for f in futures):
+                  peak=max(peak,len(children()));time.sleep(.005)
+              for f in futures:
+                  payload=json.loads(f.result()[0].split(b'\r\n\r\n',1)[1])
+                  assert payload['fds']==[];scriptpids.add(payload['pid']);checks+=1
+          assert 2<=peak<=16,peak
+          # 23 more requests makes 62 exactly, allowing graceful pool drain.
+          for i in range(22):
+              assert request()[0].startswith(b'HTTP/1.0 200 OK');checks+=1
+          for _ in range(200):
+              if not children() and len(list((proc/'fd').iterdir()))==baseline:break
+              time.sleep(.01)
+          assert not children() and len(list((proc/'fd').iterdir()))==baseline
+          request();checks+=1
+          stdout,stderr=p.communicate(timeout=20)
+          assert p.returncode==0 and 'DRAINED' in stdout,(stdout,stderr,p.returncode)
+          assert all(not Path('/proc',str(pid)).exists() for pid in scriptpids)
+          (out/'checks.json').write_text(json.dumps({'status':'passed','requests':checks,'workerTasks':tasks,'peakScriptChildren':peak,'baselineFDs':baseline,'fdsRestored':True,'noChildrenAfterDrain':True},indent=2))
+          (out/'server.log').write_text(first+'\n'+stdout+stderr)
+          PY
+          timeout 180 python3 ../lab6-results/check.py
+          sha256sum script-server.cc ../assign6/thread-pool.cc ../assign6/thread-pool.h > ../lab6-results/source.sha256
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cs110-lab6-evidence
+          path: lab6-results/
