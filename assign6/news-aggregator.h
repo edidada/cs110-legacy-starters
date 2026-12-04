@@ -60,6 +60,8 @@ class NewsAggregator {
   std::string rssFeedListURI;
   RSSIndex index;
   bool built;
+  ThreadPool feedPool;
+  ThreadPool articlePool;
   
 /**
  * Constructor: NewsAggregator

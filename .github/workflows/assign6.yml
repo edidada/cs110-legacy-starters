@@ -1,0 +1,186 @@
+name: CS110 Assignment 6
+on:
+  push:
+    branches: [edidada/cs110-labs]
+  workflow_dispatch:
+jobs:
+  rss:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build original XML parsers and aggregator
+        working-directory: assign6
+        run: |
+          set -euo pipefail
+          mkdir ../assign6-results
+          sudo apt-get update -qq
+          sudo apt-get install -y libxml2-dev valgrind
+          g++ -std=c++11 -g -Wall -Wextra -I../extra/include -I/usr/include/libxml2 aggregate.cc news-aggregator.cc log.cc utils.cc stream-tokenizer.cc rss-feed.cc rss-feed-list.cc html-document.cc rss-index.cc thread-pool.cc ../extra/src/threads/ostreamlock.cc ../extra/src/threads/semaphore.cc -lxml2 -pthread -o aggregate > ../assign6-results/build.log 2>&1
+
+      - name: Original pool tests and independent lifecycle/concurrency checks
+        working-directory: assign6
+        run: |
+          set -euo pipefail
+          for program in tptest tpcustomtest; do
+            g++ -std=c++11 -g -I../extra/include "$program.cc" thread-pool.cc ../extra/src/threads/thread-utils.cc ../extra/src/threads/ostreamlock.cc -pthread -o "$program" >> ../assign6-results/build.log 2>&1
+          done
+          timeout 30 ./tptest > ../assign6-results/tptest.txt
+          timeout 30 ./tpcustomtest --all > ../assign6-results/tpcustomtest.txt
+          python3 - <<'PY'
+          import pathlib,re
+          text=pathlib.Path('../assign6-results/tptest.txt').read_text()
+          for event in ['started','finished']:
+              ids=list(map(int,re.findall(r'Thread \(ID: (\d+)\) has '+event+r'\.',text)))
+              assert sorted(ids)==list(range(1000)),(event,ids)
+          text=pathlib.Path('../assign6-results/tpcustomtest.txt').read_text()
+          assert text.count('This is a test.')==18 and text.count('This is a code.')==1,text
+          PY
+          cat > ../assign6-results/pool-tests.cc <<'CPP'
+          #include "thread-pool.h"
+          #include <atomic>
+          #include <cassert>
+          #include <chrono>
+          #include <fstream>
+          #include <set>
+          #include <stdexcept>
+          #include <string>
+          using namespace std;
+          int main() {
+            bool rejected=false;try{ThreadPool zero(0);}catch(const invalid_argument&){rejected=true;}assert(rejected);
+            vector<int> order;
+            { ThreadPool fifo(1); for(int i=0;i<1000;i++)fifo.schedule([&,i]{order.push_back(i);});fifo.wait();fifo.wait(); }
+            for(int i=0;i<1000;i++)assert(order[i]==i);
+            atomic<int> drained(0);
+            { ThreadPool p(3);for(int i=0;i<100;i++)p.schedule([&]{drained++;}); }
+            assert(drained==100);
+            set<thread::id> identities;
+            mutex m;condition_variable cv;bool release=false;int started=0;atomic<bool> finished(false),entered(false);
+            {
+              ThreadPool pool(4);
+              for(int i=0;i<4;i++)pool.schedule([&]{unique_lock<mutex> g(m);identities.insert(this_thread::get_id());started++;cv.notify_all();cv.wait(g,[&]{return release;});});
+              {unique_lock<mutex> g(m);assert(cv.wait_for(g,chrono::seconds(5),[&]{return started==4;}));}
+              thread waiter([&]{entered=true;pool.wait();finished=true;});
+              while(!entered)this_thread::yield();
+              this_thread::sleep_for(chrono::milliseconds(20));assert(!finished);
+              {lock_guard<mutex> g(m);release=true;}cv.notify_all();waiter.join();assert(finished);
+              vector<atomic<int>> hits(5000);for(auto& hit:hits)hit=0;
+              auto producer=[&](int parity){for(int i=parity;i<5000;i+=2)pool.schedule([&,i]{hits[i]++;lock_guard<mutex>g(m);identities.insert(this_thread::get_id());});};
+              thread a(producer,0),b(producer,1);a.join();b.join();pool.wait();
+              for(auto& hit:hits)assert(hit==1);
+              atomic<int> nested(0);
+              pool.schedule([&]{for(int i=0;i<100;i++)pool.schedule([&]{nested++;});});pool.wait();assert(nested==100);
+              pool.schedule([]{throw runtime_error("expected task failure");});bool caught=false;
+              try{pool.wait();}catch(const runtime_error& e){caught=string(e.what())=="expected task failure";}assert(caught);
+              pool.schedule([&]{nested++;});pool.wait();assert(nested==101);
+              assert(identities.size()==4);
+            }
+            for(int i=0;i<30;i++){ThreadPool p(2);p.wait();}
+            ofstream out("../assign6-results/pool-independent.json");
+            out<<"{\"fifoTasks\":1000,\"producerTasks\":5000,\"workerIdentities\":"<<identities.size()<<",\"nestedTasks\":100,\"destructorTasks\":100,\"emptyLifecycles\":30,\"exceptionRecovery\":true,\"status\":\"passed\"}";
+          }
+          CPP
+          g++ -std=c++11 -g -Wall -Wextra -I. ../assign6-results/pool-tests.cc thread-pool.cc -pthread -o ../assign6-results/pool-tests >> ../assign6-results/build.log 2>&1
+          timeout 30 ../assign6-results/pool-tests
+          timeout 90 valgrind --leak-check=full --show-leak-kinds=all --errors-for-leak-kinds=all --error-exitcode=99 ../assign6-results/pool-tests > ../assign6-results/valgrind.stdout 2> ../assign6-results/valgrind.log
+      - name: Deterministic HTTP corpus, exact index and concurrency limits
+        working-directory: assign6
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import collections, http.server, json, os, pathlib, re, subprocess, threading, time
+          from xml.sax.saxutils import escape
+          for key in list(os.environ):
+              if key.lower().endswith('_proxy'): os.environ.pop(key)
+          lock=threading.Lock()
+          state={}
+          port=0
+          single_server=False
+          def url(host,path): return 'http://127.0.0.'+str(host)+':'+str(port)+path
+          def rss(items):
+              return '<rss><channel>'+''.join('<item><title>'+escape(title)+'</title><link>'+escape(link)+'</link></item>' for title,link in items)+'</channel></rss>'
+          def body(path):
+              if path.startswith('/feed/') and path!='/feed/bad':
+                  feed=int(path.rsplit('/',1)[1])
+                  items=[('Doc'+str(i),url(1 if single_server else i%3+1,'/article/doc-'+str(i))) for i in range(feed*15,(feed+1)*15)]
+                  items += [('Grouped',url(1,'/article/g-'+suffix)) for suffix in ['a','b','c']]
+                  items += [('Grouped',url(2,'/article/g-d')),('Doc0',url(1,'/article/doc-0')),('Failure',url(1,'/article/fail'))]*2
+                  return 200,rss(items),'application/xml'
+              if path=='/feed/bad': return 200,'not xml at all','application/xml'
+              if path=='/article/fail': return 404,'missing','text/plain'
+              words={'/article/g-a':'a a a a b c','/article/g-b':'a a a b b','/article/g-c':'a a a a b b c d','/article/g-d':'a a a a a d'}.get(path,'common common filler')
+              return 200,'<html><body>'+words+'</body></html>','text/html'
+          class Handler(http.server.BaseHTTPRequestHandler):
+              def log_message(self,*args): pass
+              def do_GET(self):
+                  kind='feed' if self.path.startswith('/feed/') else 'article'
+                  host=self.headers['Host']
+                  with lock:
+                      state['requests'][host+self.path]+=1
+                      state['active'][kind]+=1
+                      state['peaks'][kind]=max(state['peaks'][kind],state['active'][kind])
+                      if kind=='article':
+                          state['servers'][host]+=1
+                          state['serverPeaks'][host]=max(state['serverPeaks'][host],state['servers'][host])
+                  try:
+                      time.sleep(.12 if kind=='feed' else (.25 if self.path=='/article/g-a' else .2))
+                      code,text,content=body(self.path); data=text.encode()
+                      self.send_response(code); self.send_header('Content-Type',content); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data)
+                  finally:
+                      with lock:
+                          state['active'][kind]-=1
+                          if kind=='article': state['servers'][host]-=1
+          class CorpusServer(http.server.ThreadingHTTPServer):
+              request_queue_size=128
+          server=CorpusServer(('0.0.0.0',0),Handler)
+          port=server.server_address[1]
+          threading.Thread(target=server.serve_forever,daemon=True).start()
+          pathlib.Path('fixture-feed.xml').write_text(rss([('Feed'+str(i),url(1,'/feed/'+str(i))) for i in range(8)]+[('Bad feed',url(1,'/feed/bad')),('Duplicate',url(1,'/feed/0'))]))
+          rounds=[]
+          for iteration in range(3):
+              single_server=iteration==2
+              with lock:
+                  state.clear(); state.update(requests=collections.Counter(),active=collections.Counter(),peaks=collections.Counter(),servers=collections.Counter(),serverPeaks=collections.Counter())
+              p=subprocess.Popen(['./aggregate','--url','fixture-feed.xml'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+              maximum=[0]
+              observed=set()
+              def monitor():
+                  while p.poll() is None:
+                      try:
+                          tids={x.name for x in pathlib.Path('/proc/'+str(p.pid)+'/task').iterdir()}; observed.update(tids); maximum[0]=max(maximum[0],len(tids))
+                      except FileNotFoundError: pass
+                      time.sleep(.002)
+              monitor_thread=threading.Thread(target=monitor); monitor_thread.start()
+              stdout,stderr=p.communicate('a\nb\nc\ncommon\nmissingterm\n\n',timeout=60); monitor_thread.join()
+              pathlib.Path('../assign6-results/round-'+str(iteration)+'.stdout').write_text(stdout)
+              pathlib.Path('../assign6-results/round-'+str(iteration)+'.stderr').write_text(stderr)
+              assert p.returncode==0,(p.returncode,stderr)
+              sections=stdout.split('Enter a search term [or just hit <enter> to quit]: ')[1:]
+              assert 'That term appears in 2 articles.' in sections[0],stdout
+              assert '[appears 5 times]' in sections[0] and '[appears 3 times]' in sections[0],stdout
+              assert sections[0].index(url(2,'/article/g-d')) < sections[0].index(url(1,'/article/g-a')),stdout
+              assert 'That term appears in 1 article.' in sections[1] and '[appears 1 time]' in sections[1] and url(1,'/article/g-a') in sections[1],stdout
+              assert 'didn\'t find the term "c"' in sections[2],stdout
+              assert 'That term appears in 120 articles.' in sections[3] and sections[3].count('appears 2 times')==15,stdout
+              assert 'didn\'t find the term "missingterm"' in sections[4],stdout
+              with lock:
+                  counts=dict(state['requests']); peaks=dict(state['peaks']); server_peaks=dict(state['serverPeaks'])
+              assert len(counts)==134 and set(counts.values())=={1},counts
+              assert peaks['feed']==3 and peaks['article']==20,peaks
+              assert all(0<v<=20 for v in server_peaks.values()),server_peaks
+              if single_server:
+                  assert max(server_peaks.values())==20,server_peaks
+              else:
+                  assert peaks['article']==20,peaks
+                  assert all(v>1 for v in server_peaks.values()),server_peaks
+              assert maximum[0]<=26 and len(observed)<=26,(maximum,observed)
+              assert 'RSS feed' in stderr and '/article/fail' in stderr,stderr
+              rounds.append({'round':iteration,'singleServerLoad':single_server,'uniqueRequests':len(counts),'requests':counts,'connectionPeaks':peaks,'perServerPeaks':server_peaks,'sampledMaxThreads':maximum[0],'distinctObservedThreads':len(observed),'status':'passed'})
+          server.shutdown(); server.server_close()
+          json.dump(rounds,open('../assign6-results/http-index-concurrency.json','w'),indent=2)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: assign6-results
+          path: assign6-results/

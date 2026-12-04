@@ -7,6 +7,11 @@
 #include "news-aggregator.h"
 #include <iostream>
 #include <iomanip>
+#include <mutex>
+#include <set>
+#include <map>
+#include <algorithm>
+#include <iterator>
 #include <getopt.h>
 #include <libxml/parser.h>
 #include <libxml/catalog.h>
@@ -135,7 +140,7 @@ void NewsAggregator::queryIndex() const {
  * of the class definition.
  */
 NewsAggregator::NewsAggregator(const string& rssFeedListURI, bool verbose): 
-  log(verbose), rssFeedListURI(rssFeedListURI), built(false) {}
+  log(verbose), rssFeedListURI(rssFeedListURI), built(false), feedPool(3), articlePool(20) {}
 
 /**
  * Private Method: processAllFeeds
@@ -149,4 +154,67 @@ NewsAggregator::NewsAggregator(const string& rssFeedListURI, bool verbose):
  * outlined in the spec.
  */
 
-void NewsAggregator::processAllFeeds() {}
+void NewsAggregator::processAllFeeds() {
+  RSSFeedList list(rssFeedListURI);
+  try { list.parse(); }
+  catch (const RSSFeedListException&) {
+    log.noteFullRSSFeedListDownloadFailureAndExit(rssFeedListURI);
+    return;
+  }
+  log.noteFullRSSFeedListDownloadEnd();
+  struct CombinedArticle { Article article; vector<string> tokens; };
+  mutex stateLock;
+  set<string> attempted{rssFeedListURI};
+  map<pair<string, string>, CombinedArticle> combined;
+  vector<pair<string, string>> feeds;
+  for (const auto& entry: list.getFeeds()) {
+    if (attempted.insert(entry.first).second) feeds.push_back(entry);
+    else log.noteSingleFeedDownloadSkipped(entry.first);
+  }
+  try {
+    for (const auto& entry: feeds) feedPool.schedule([&, entry] {
+      try {
+        log.noteSingleFeedDownloadBeginning(entry.first);
+        RSSFeed feed(entry.first); feed.parse();
+        log.noteSingleFeedDownloadEnd(entry.first);
+        for (const Article& article: feed.getArticles()) {
+          {
+            lock_guard<mutex> guard(stateLock);
+            if (!attempted.insert(article.url).second) {
+              log.noteSingleArticleDownloadSkipped(article);
+              continue;
+            }
+          }
+          articlePool.schedule([&, article] {
+            try {
+              log.noteSingleArticleDownloadBeginning(article);
+              HTMLDocument document(article.url); document.parse();
+              vector<string> tokens = document.getTokens();
+              sort(tokens.begin(), tokens.end());
+              lock_guard<mutex> guard(stateLock);
+              auto key = make_pair(article.title, getURLServer(article.url));
+              auto found = combined.find(key);
+              if (found == combined.end()) combined.emplace(key, CombinedArticle{article, std::move(tokens)});
+              else {
+                vector<string> intersection;
+                set_intersection(tokens.begin(), tokens.end(), found->second.tokens.begin(),
+                                 found->second.tokens.end(), back_inserter(intersection));
+                found->second.tokens.swap(intersection);
+                if (article.url < found->second.article.url) found->second.article = article;
+              }
+            } catch (const exception&) { log.noteSingleArticleDownloadFailure(article); }
+          });
+        }
+        log.noteAllArticlesHaveBeenScheduled(entry.second);
+      } catch (const exception&) { log.noteSingleFeedDownloadFailure(entry.first); }
+    });
+    feedPool.wait();
+    articlePool.wait();
+  } catch (...) {
+    try { feedPool.wait(); } catch (...) {}
+    try { articlePool.wait(); } catch (...) {}
+    throw;
+  }
+  for (const auto& entry: combined) index.add(entry.second.article, entry.second.tokens);
+  log.noteAllRSSFeedsDownloadEnd();
+}

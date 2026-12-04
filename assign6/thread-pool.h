@@ -14,6 +14,10 @@
 #include <functional>  // for the function template used in the schedule signature
 #include <thread>      // for thread
 #include <vector>      // for vector
+#include <mutex>
+#include <condition_variable>
+#include <deque>
+#include <exception>
 
 class ThreadPool {
  public:
@@ -48,6 +52,18 @@ class ThreadPool {
  private:
   std::thread dt;                // dispatcher thread handle
   std::vector<std::thread> wts;  // worker thread handles
+  std::mutex lock;
+  std::condition_variable changed;
+  std::condition_variable assigned;
+  std::condition_variable completed;
+  std::deque<std::function<void()>> queue;
+  std::vector<std::function<void()>> slots;
+  std::vector<bool> busy;
+  size_t pending = 0;
+  bool stopping = false;
+  std::exception_ptr failure;
+  void dispatcher();
+  void worker(size_t id);
 
 /**
  * ThreadPools are the type of thing that shouldn't be cloneable, since it's
