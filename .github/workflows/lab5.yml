@@ -119,6 +119,19 @@ jobs:
           g++ -std=c++14 -g -Wall -Wextra -I. ../lab5-results/barrier-test.cc event-barrier.cc -pthread -o ../lab5-results/barrier-test >> ../lab5-results/build.log 2>&1
           timeout 60 ../lab5-results/barrier-test > ../lab5-results/independent.json
           timeout 180 valgrind --tool=helgrind --error-exitcode=99 ../lab5-results/barrier-test > ../lab5-results/helgrind-output.json 2> ../lab5-results/helgrind.log
+          cat > ../lab5-results/race-control.cc <<'CPP'
+          #include <thread>
+          volatile int value=0;
+          void write(){for(int i=0;i<10000;++i)value=i;}
+          int main(){std::thread a(write),b(write);a.join();b.join();}
+          CPP
+          g++ -g ../lab5-results/race-control.cc -pthread -o ../lab5-results/race-control >> ../lab5-results/build.log 2>&1
+          set +e
+          valgrind --tool=helgrind --error-exitcode=99 ../lab5-results/race-control > ../lab5-results/race-control-output.txt 2> ../lab5-results/race-control.log
+          code=$?
+          set -e
+          test "$code" -eq 99
+          grep -q 'Possible data race' ../lab5-results/race-control.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
