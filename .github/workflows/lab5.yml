@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
 jobs:
   barrier:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -16,6 +16,7 @@ jobs:
           mkdir ../lab5-results
           sudo apt-get update -qq
           sudo apt-get install -y valgrind
+          { uname -a; ldd --version; valgrind --version; g++ --version; } > ../lab5-results/toolchain.txt
           g++ -std=c++14 -g -Wall -Wextra -I../extra/include ebtest.cc event-barrier.cc ../extra/src/threads/ostreamlock.cc -pthread -o ebtest > ../lab5-results/build.log 2>&1
           timeout 30 ./ebtest > ../lab5-results/ebtest.txt
           python3 - <<'PY'
