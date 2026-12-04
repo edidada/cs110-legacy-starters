@@ -91,7 +91,21 @@ jobs:
           numbers = [1, 2, 12, 1001, 10001, 12345, 97, 1024] * 8
           runs = []
           for label, values in [('empty', []), ('batch', numbers)]:
-              result = subprocess.run(command, input=''.join(str(n)+'\n' for n in values), text=True, capture_output=True, timeout=60)
+              process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+              prefix = ''.join(process.stdout.readline() for _ in range(len(cpus)+1))
+              assignments = re.findall(r'Worker (\d+) is set to run on CPU (\d+)\.', prefix)
+              assert len(assignments) == len(cpus), prefix
+              for pid, cpu in assignments:
+                  assert os.sched_getaffinity(int(pid)) == {int(cpu)}, (pid, cpu)
+              stdout, stderr = process.communicate(''.join(str(n)+'\n' for n in values), timeout=60)
+              result = subprocess.CompletedProcess(command, process.returncode, prefix+stdout, stderr)
+              for pid, _ in assignments:
+                  try:
+                      os.kill(int(pid), 0)
+                  except ProcessLookupError:
+                      pass
+                  else:
+                      raise AssertionError('worker remains after farm exits: '+pid)
               open('../assign3-results/farm-'+label+'.txt', 'w').write(result.stdout + result.stderr)
               assert result.returncode == 0, result
               workers = re.findall(r'Worker (\d+) is set to run on CPU (\d+)\.', result.stdout)
