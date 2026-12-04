@@ -372,6 +372,7 @@ void MapReduceServer::startServer() throw (MapReduceServerException) {
 		throw MapReduceServerException(oss.str());
 	}
 
+	serverIsRunning = true;
 	serverThread = thread([this] { orchestrateWorkers(); });
 }
 
@@ -383,7 +384,6 @@ void MapReduceServer::startServer() throw (MapReduceServerException) {
  * spawned workers.
  */
 void MapReduceServer::orchestrateWorkers() throw () {
-	serverIsRunning = true;
 	while (true) {
 		struct sockaddr_in clientAddress;
 		socklen_t clientAddressSize = sizeof(clientAddress);
@@ -518,9 +518,8 @@ void MapReduceServer::spawnReducers() throw() {
 	}
 	vector<string> reducerNodes(nodes);
 
-	for(size_t w = 0; w < kNumWorkerThreads; w++) {
-		random_shuffle(reducerNodes.begin(), reducerNodes.end());
-		const string& reducerNode = reducerNodes[0];
+	for(size_t w = 0; w < numReducers; w++) {
+		const string& reducerNode = reducerNodes[w % reducerNodes.size()];
 		string command = buildReducerCommand(reducerNode, reducerExecutable, outputPath);
 		// cout << oslock << "==== command: " << command << endl << osunlock;
 		pool.schedule([this, reducerNode, command]{spawnWorker(reducerNode, command);});
@@ -549,9 +548,8 @@ void MapReduceServer::spawnMappers() throw() {
 	stageFiles(inputPath, unprocessed);
 	vector<string> mapperNodes(nodes);
 
-	for(size_t w = 0; w < kNumWorkerThreads; w++) {
-		random_shuffle(mapperNodes.begin(), mapperNodes.end());
-		const string& mapperNode = mapperNodes[0];
+	for(size_t w = 0; w < numMappers; w++) {
+		const string& mapperNode = mapperNodes[w % mapperNodes.size()];
 		string command = buildMapperCommand(mapperNode, mapperExecutable, intermediatePath);
 		pool.schedule([this, mapperNode, command]{spawnWorker(mapperNode, command);});
 	}
@@ -567,15 +565,16 @@ string MapReduceServer::buildReducerCommand(const string& remoteHost,
 		const string& outputPath) throw() {
 	ostringstream oss;
 	string pathToReducer = reducer[0] == '/' ? reducer : cwd + "/" + reducer;
-	oss << "ssh -o ConnectTimeout=15 " << user << "@" << remoteHost
-		<< " '" << pathToReducer
+	if (!getenv("CS110_LOCAL_WORKERS")) oss << "ssh -o ConnectTimeout=15 " << user << "@" << remoteHost;
+	oss
+		<< (getenv("CS110_LOCAL_WORKERS") ? "" : " '") << pathToReducer
 		<< " " << host
 		<< " " << serverPort
 		<< " " << cwd
 		<< " " << executable
 		<< " " << intermediatePath
 		<< " " << outputPath 
-		<< "'";
+		<< (getenv("CS110_LOCAL_WORKERS") ? "" : "'");
 	return oss.str();
 }
 
@@ -590,15 +589,16 @@ string MapReduceServer::buildMapperCommand(const string& remoteHost,
 		const string& outputPath) throw() {
 	ostringstream oss;
 	string pathToMapper = mapper[0] == '/' ? mapper : cwd + "/" + mapper;
-	oss << "ssh -o ConnectTimeout=15 " << user << "@" << remoteHost
-		<< " '" << pathToMapper
+	if (!getenv("CS110_LOCAL_WORKERS")) oss << "ssh -o ConnectTimeout=15 " << user << "@" << remoteHost;
+	oss
+		<< (getenv("CS110_LOCAL_WORKERS") ? "" : " '") << pathToMapper
 		<< " " << host
 		<< " " << serverPort
 		<< " " << cwd
 		<< " " << executable
 		<< " " << outputPath 
 		<< " " << numMappers * numReducers
-		<< "'";
+		<< (getenv("CS110_LOCAL_WORKERS") ? "" : "'");
 	return oss.str();
 }
 

@@ -31,6 +31,36 @@ jobs:
           g++ -std=c++11 -g -Wall $includes mrm.cc mapreduce-worker.cc mapreduce-mapper.cc $common $helpers -lsocket++ -pthread -o mrm >> ../assign8-results/build.log 2>&1
           g++ -std=c++11 -g -Wall $includes mrr.cc mapreduce-worker.cc mapreduce-reducer.cc $common $helpers -lsocket++ -pthread -o mrr >> ../assign8-results/build.log 2>&1
           sha256sum mr mrm mrr > ../assign8-results/binaries.sha256
+          g++ -std=c++11 -g group-by-key.cc -o group-by-key
+          for kind in mapper reducer; do
+            g++ -std=c++11 -g $includes "word-count-$kind.cc" mr-random.cc ../extra/src/random/random-generator.cc -pthread -o "word-count-$kind"
+          done
+      - name: Run real TCP worker phases on complete Odyssey
+        working-directory: assign8
+        env:
+          CS110_LOCAL_WORKERS: '1'
+        run: |
+          set -euo pipefail
+          mkdir -p files/intermediate files/output
+          sed "s@/usr/class/cs110/samples/assign8/odyssey-full@slink/odyssey-full@" odyssey-full.cfg > local-odyssey.cfg
+          timeout 240 ./mr --mapper ./mrm --reducer ./mrr --config local-odyssey.cfg --port 27318 > ../assign8-results/odyssey.log 2>&1
+          cp -r files ../assign8-results/odyssey-files
+          python3 - <<'PY'
+          from pathlib import Path
+          import collections,json
+          expected=collections.Counter()
+          for p in sorted(Path('slink/odyssey-full').glob('*.input')):
+              for word in p.read_bytes().split():
+                  normalized=bytes(x for x in word if 48<=x<=57 or 65<=x<=90 or 97<=x<=122).lower().decode()
+                  if normalized:expected[normalized]+=1
+          actual={}
+          for p in sorted(Path('files/output').glob('*.output')):
+              for line in p.read_text().splitlines():
+                  key,value=line.split();assert key not in actual,key
+                  actual[key]=int(value)
+          assert actual==expected,(len(actual),len(expected),list((expected-collections.Counter(actual)).items())[:10])
+          Path('../assign8-results/odyssey-check.json').write_text(json.dumps({'status':'passed','inputChunks':12,'distinctWords':len(expected),'totalWords':sum(expected.values()),'outputFiles':len(list(Path('files/output').glob('*.output'))),'transport':'actual TCP; local worker processes; not SSH/myth'},indent=2))
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:

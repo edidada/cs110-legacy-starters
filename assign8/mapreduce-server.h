@@ -10,6 +10,7 @@
 #include <string>
 #include <thread>
 #include <mutex>
+#include <atomic>
 #include <condition_variable>
 #include <list>
 #include <set>
@@ -74,7 +75,7 @@ class MapReduceServer {
   
   std::vector<std::string> nodes;
   std::map<std::string, std::string> ipAddressMap;
-  bool serverIsRunning; // only manipulated in constructor and in server thread, so no lock needed
+  std::atomic<bool> serverIsRunning; // only manipulated in constructor and in server thread, so no lock needed
   std::thread serverThread;
   
   std::list<std::string> unprocessed;

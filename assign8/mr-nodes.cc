@@ -48,6 +48,7 @@ static void loadMythsToExclude(set<size_t>& exclude) {
 
 static const size_t kNumMyths = 32;
 vector<string> loadMapReduceNodes() {
+  if (getenv("CS110_LOCAL_WORKERS")) return {"127.0.0.1"};
   set<size_t> exclude;
   loadMythsToExclude(exclude);
   vector<string> nodes;

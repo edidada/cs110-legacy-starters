@@ -30,7 +30,7 @@ void MapReduceReducer::reduce() const {
 		string base = extractBase(name).substr(2);
 
 		string command = "cat " + name;
-		command += " | sort | python " + cwd + "/group-by-key.py > ";
+		command += " | LC_ALL=C sort | " + cwd + "/group-by-key > ";
 		command += outputPath + "/" + changeExtension(base, "mapped", "out");
 
 		int status = system(command.c_str());
@@ -40,7 +40,7 @@ void MapReduceReducer::reduce() const {
 		string before = outputPath + "/" + changeExtension(base, "mapped", "out");
 		string after = outputPath + "/" + changeExtension(base, "mapped", "output");
 
-		bool success = processInput(before, after);
+		bool success = status == 0 && processInput(before, after);
 		remove(before.c_str()); // remove the intermediate file
 
 		notifyServer(name, success);

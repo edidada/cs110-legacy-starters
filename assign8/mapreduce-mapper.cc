@@ -36,20 +36,24 @@ void MapReduceMapper::map() const {
 		string base = extractBase(name);
 		string output = outputPath + "/" + changeExtension(base, "input", "mapped");
 		bool success = processInput(name, output);
+		if (!success) { remove(output.c_str()); notifyServer(name, false); continue; }
+		// A retried job replaces its partitions; append would duplicate old rows.
+		vector<ofstream> partitions(numHashCodes);
+		for (size_t i = 0; i < numHashCodes; ++i) {
+			string suffix = numberToString(i) + ".mapped";
+			partitions[i].open(outputPath + "/" + changeExtension(base, "input", suffix));
+			if (!partitions[i]) success = false;
+		}
 
 		string key;
 		int value;
 		ifstream inFile(output);
 		while(inFile >> key >> value) {
 			size_t hashValue = hash<string>()(key) % numHashCodes;
-			string newSuffix = numberToString(hashValue)+ ".mapped";
-			string out = outputPath + "/" + changeExtension(base, "input", newSuffix);
-			ofstream outFile;
-			outFile.open(out, std::ios_base::app);
-			outFile << key << " " << value << endl;
-			outFile.close();
+			partitions[hashValue] << key << " " << value << '\n';
 		}
 		inFile.close();
+		for (ofstream& part: partitions) { part.flush(); if (!part) success = false; part.close(); }
 		remove(output.c_str()); // remove the intermediate file
 		notifyServer(name, success);
 	}
