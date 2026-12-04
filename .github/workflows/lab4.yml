@@ -82,7 +82,7 @@ jobs:
           static Sort sorts[]={static_cast<Sort>(quicksort),static_cast<Sort>(aggressiveQuicksort),static_cast<Sort>(conservativeQuicksort)};
           int main(int argc,char **argv) {
             if(argc==3 && std::string(argv[1])=="--limit") {
-              reset();std::vector<int> input(1024);for(int i=0;i<1024;++i)input[i]=i;
+              reset();std::vector<int> input(1024);for(int i=0;i<1024;++i)input[i]=1024-i;
               bool caught=false;try{sorts[std::string(argv[2])=="aggressive"?1:2](input);}catch(const std::system_error&){caught=true;}
               drained();
               std::cout<<"{\"caught\":"<<(caught?"true":"false")<<",\"created\":"<<created<<",\"peak\":"<<peak<<",\"attempts\":"<<attempts<<",\"tasksAfter\":"<<tasks()<<"}"<<std::endl;
