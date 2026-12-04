@@ -5,8 +5,8 @@ on:
   workflow_dispatch:
 jobs:
   barrier:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Build and run original minstrel test
@@ -16,6 +16,13 @@ jobs:
           mkdir ../lab5-results
           sudo apt-get update -qq
           sudo apt-get install -y valgrind
+          curl --fail --location --retry 3 https://sourceware.org/pub/valgrind/valgrind-3.28.0.tar.bz2 -o "$RUNNER_TEMP/valgrind.tar.bz2"
+          echo "ed9297806b5d35ef3e885ca5efbe507a66b37007  $RUNNER_TEMP/valgrind.tar.bz2" | sha1sum -c -
+          sha256sum "$RUNNER_TEMP/valgrind.tar.bz2" > ../lab5-results/valgrind-source.sha256
+          tar -xf "$RUNNER_TEMP/valgrind.tar.bz2" -C "$RUNNER_TEMP"
+          (cd "$RUNNER_TEMP/valgrind-3.28.0" && ./configure --prefix="$RUNNER_TEMP/valgrind-current" --enable-only64bit && make -j2 && make install) > ../lab5-results/valgrind-build.log 2>&1
+          export PATH="$RUNNER_TEMP/valgrind-current/bin:$PATH"
+          echo "$RUNNER_TEMP/valgrind-current/bin" >> "$GITHUB_PATH"
           { uname -a; ldd --version; valgrind --version; g++ --version; } > ../lab5-results/toolchain.txt
           g++ -std=c++14 -g -Wall -Wextra -I../extra/include ebtest.cc event-barrier.cc ../extra/src/threads/ostreamlock.cc -pthread -o ebtest > ../lab5-results/build.log 2>&1
           timeout 30 ./ebtest > ../lab5-results/ebtest.txt
